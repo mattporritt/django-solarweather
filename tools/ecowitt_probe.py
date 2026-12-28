@@ -65,19 +65,20 @@ class Receiver(BaseHTTPRequestHandler):
         except ValueError:
             return self.send_error(400)
 
-        self.server.record(sample)
-        self.send_response(200)
+        status = self.server.record(sample)
+        self.send_response(status)
         self.send_header("Content-Type", "text/plain")
         self.end_headers()
-        self.wfile.write(b"success")
+        self.wfile.write(b"success" if status == 200 else b"retry trial")
 
 
 class Probe(TCPServer):
     # No hostname lookup is needed for a receiver bound to an explicit address.
     allow_reuse_address = True
 
-    def __init__(self, address, station):
+    def __init__(self, address, station, *, reject_first=False):
         self.station = station
+        self.reject_first = reject_first
         self.count = 0
         self.previous = None
         super().__init__(address, Receiver)
@@ -88,9 +89,15 @@ class Probe(TCPServer):
     def record(self, sample):
         now = monotonic()
         elapsed = None if self.previous is None else round(now - self.previous, 2)
-        print(json.dumps({"interval_seconds": elapsed, "fields": sample}), flush=True)
+        status = 503 if self.reject_first and self.count == 0 else 200
+        print(json.dumps({
+            "interval_seconds": elapsed,
+            "response_status": status,
+            "fields": sample,
+        }), flush=True)
         self.previous = now
         self.count += 1
+        return status
 
 
 def local_address(value):
@@ -105,16 +112,20 @@ def main():
     parser.add_argument("--bind", type=local_address, default="127.0.0.1")
     parser.add_argument("--station", type=local_address, default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument(
+        "--reject-first", action="store_true",
+        help="reply to the first valid upload with HTTP 503 to observe console retries",
+    )
     args = parser.parse_args()
     if IPv4Address(args.bind).is_loopback != IPv4Address(args.station).is_loopback:
         parser.error("For a LAN test supply both --bind and --station")
-    with Probe((args.bind, args.port), args.station) as server:
+    with Probe((args.bind, args.port), args.station, reject_first=args.reject_first) as server:
         server.timeout = 1
         deadline = monotonic() + 300
         while server.count < 3 and monotonic() < deadline:
             server.handle_request()
         if server.count < 3:
-            raise SystemExit(f"Timed out after {server.count} accepted uploads")
+            raise SystemExit(f"Timed out after {server.count} valid uploads")
 
 
 if __name__ == "__main__":
