@@ -3,7 +3,7 @@ import {execFile, spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {access, mkdir, mkdtemp, open, readFile, rm} from 'node:fs/promises';
 import {createServer} from 'node:http';
-import {join, resolve} from 'node:path';
+import {join, relative, resolve} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {promisify} from 'node:util';
 
@@ -28,9 +28,12 @@ const pgData = join(work, 'pg');
 assert.ok(Buffer.byteLength(join(pgData, '.s.PGSQL.5432')) < 104, 'Use a shorter checkout path.');
 console.log('Browser test logs:', work);
 
+// Chrome appends a singleton socket path that can exceed Linux's socket path limit.
+// Use a short spelling of the same workspace directory for its temporary files.
+process.env.TMPDIR = process.platform === 'linux' ? join('/proc/self/cwd', relative(process.cwd(), work)) : work;
+
 const env = {
     ...process.env,
-    TMPDIR: work,
     DJANGO_SETTINGS_MODULE: 'solarweather.settings',
     DJANGO_SECRET_KEY: 'browser-smoke-only',
     DJANGO_DEBUG: 'false',
