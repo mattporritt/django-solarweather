@@ -22,17 +22,13 @@
 # @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
 # ==============================================================================
 
-import requests
-from django.conf import settings
 from datetime import datetime, timedelta
-from solar.models import SolarData as SolarDataModel
+from django.utils.timezone import get_default_timezone
 from django.db.models import Max
-from weather.weatherdata import WeatherData
 from system.conversion import UnitConversion
 from system.history import date_range
+from system.observations import period_cache_key, readings
 from django.core.cache import cache
-import threading
-from django.db import connection
 
 import logging
 
@@ -74,7 +70,7 @@ class SolarData:
         """
 
         # Split out timestamp to date components.
-        date_object = datetime.fromtimestamp(timestamp)
+        date_object = datetime.fromtimestamp(timestamp, get_default_timezone())
 
         start = date_object - timedelta(days=(date_object.weekday() + 1) % 7)
         end = start + timedelta(days=6)
@@ -91,114 +87,12 @@ class SolarData:
         return time_obj
 
     @staticmethod
-    def get_grid_data() -> dict:
-        """
-        Query the Fronius inverter for grid power data.
-
-        :return grid_data: The grid data received from the inverter.
-        """
-
-        inverter_domain = getattr(settings, 'SOLAR_API')
-        inverter_uri = 'http://{0}/solar_api/v1/GetMeterRealtimeData.cgi'.format(inverter_domain)
-        query_params = {'Scope': 'System'}
-        request_response = requests.get(inverter_uri, params=query_params)
-        grid_data_raw = request_response.json()['Body']['Data']['0']
-
-        # Just grab the data we want.
-        grid_data = {
-            'grid_power_usage_real': grid_data_raw.get('PowerReal_P_Sum', 0),
-            'grid_power_factor': grid_data_raw.get('PowerFactor_Sum', 0),
-            'grid_power_apparent': grid_data_raw.get('PowerApparent_S_Sum', 0),
-            'grid_power_reactive': grid_data_raw.get('PowerReactive_Q_Sum', 0),
-            'grid_ac_voltage': grid_data_raw.get('Voltage_AC_Phase_1', 0),
-            'grid_ac_current': grid_data_raw.get('Current_AC_Sum', 0)
-        }
-
-        return grid_data
-
-    @staticmethod
-    def get_inverter_data() -> dict:
-        """
-        Query the Fronius inverter for inverter and solar power data.
-
-        :return inverter_data: The solar data received from the inverter.
-        """
-
-        inverter_domain = getattr(settings, 'SOLAR_API')
-        inverter_uri = 'http://{0}/solar_api/v1/GetInverterRealtimeData.cgi'.format(inverter_domain)
-        query_params = {'Scope': 'Device', 'DeviceId': '1', 'DataCollection': 'CommonInverterData'}
-        request_response = requests.get(inverter_uri, params=query_params)
-        inverter_data_raw = request_response.json()['Body']['Data']
-
-        # Just grab the data we want.
-        inverter_data = {
-            'inverter_ac_frequency': inverter_data_raw.get('FAC', {'Unit': 'Hz', 'Value': 0})['Value'],
-            'inverter_ac_current': inverter_data_raw.get('IAC', {'Unit': 'A', 'Value': 0})['Value'],
-            'inverter_ac_voltage': inverter_data_raw.get('UAC', {'Unit': 'V', 'Value': 0})['Value'],
-            'inverter_ac_power': inverter_data_raw.get('PAC', {'Unit': 'W', 'Value': 0})['Value'],
-            'inverter_dc_current': inverter_data_raw.get('IDC', {'Unit': 'A', 'Value': 0})['Value'],
-            'inverter_dc_voltage': inverter_data_raw.get('UDC', {'Unit': 'V', 'Value': 0})['Value']
-        }
-
-        return inverter_data
-
-    @staticmethod
-    def get_inst_power_consumption(inverter_power: float, grid_power: float) -> float:
-        """
-        Calculate the power consumption of the house,
-        based on the difference between the inverter and
-        grid power.
-
-        :param inverter_power: The power from the inverter always positive.
-        :param grid_power: The power from the grid positive or negative.
-        :return power_consumption: The power consumption of the house.
-        """
-
-        # Power consumption for the house is always above zero (positive).
-        # The power from the inverter is always zero or above (positive).
-        # The power from the grid can be either positive or negative.
-        # The power from the inverter is always used by the house first.
-
-        if grid_power <= 0:
-            power_diff = inverter_power - abs(grid_power)
-            power_consumption = abs(power_diff)
-        else:
-            power_consumption = inverter_power + grid_power
-
-        return power_consumption
-
-    @staticmethod
     def get_latest(metric: str) -> dict:
-        """
-        Get the latest received value for a metric
-
-        :param: metric: The metric to get the latest for, e.g. uv_index
-        :return:
-        """
-
-        cache_key = '{0}_latest'.format(metric)
-        cache_val = cache.get(cache_key)
-
-        return {cache_key: cache_val}
+        latest = readings('solar').order_by('-time_stamp', '-id').values(metric).first() or {}
+        return {f'{metric}_latest': latest.get(metric)}
 
     @staticmethod
-    def set_latest(metric: str, value) -> dict:
-        """
-        Set the latest value for a given metric.
-        The value is only "set" in the cache and not updated in the database.
-
-        :param metric: The metric to set the latest for, e.g. uv_index
-        :param value: The latest value.
-        :return:
-        """
-
-        cache_key = '{0}_latest'.format(metric)
-        cache.set(cache_key, value, 3600)
-
-        return {cache_key: value}
-
-    @staticmethod
-    def get_accumulated_area(data_table: list, magnitude_field: str, time_field: str) -> float:
+    def get_accumulated_area(data_table: list, magnitude_field: str, time_field: str) -> float | None:
         """
         Take a table of time based data and return the accumulated area under the curve.
         Useful for taking instantaneous power readings and using them to calculate,
@@ -212,28 +106,23 @@ class SolarData:
         :return accumulated_area: The accumulated are per hour.
         """
 
-        row_count = 0
-        accumulated_area = 0
-        for data_row in data_table:
-            if row_count > 0:
-                current_time = data_row[time_field]
-                previous_time = data_table[(row_count - 1)][time_field]
-                current_magnitude = data_row[magnitude_field]
-                previous_magnitude = data_table[(row_count - 1)][magnitude_field]
-                time_period = (current_time - previous_time) / 3600
-
-                # Calculate the "main" rectangle under the curve and add it to the area total.
-                accumulated_area += current_magnitude * time_period
-
-                # Next add the "triangle" at the top of rectangle.
-                accumulated_area += (current_magnitude - previous_magnitude) * time_period * 0.5
-
-            row_count += 1
+        accumulated_area = None
+        previous = None
+        for row in data_table:
+            magnitude = row[magnitude_field]
+            if magnitude is None:
+                previous = None
+                continue
+            if previous is not None:
+                elapsed_hours = (row[time_field] - previous[time_field]) / 3600
+                accumulated_area = (accumulated_area or 0) + magnitude * elapsed_hours
+                accumulated_area += (magnitude - previous[magnitude_field]) * elapsed_hours * 0.5
+            previous = row
 
         return accumulated_area
 
     @staticmethod
-    def get_accumulated(metric: str, period: str, time_obj: dict, usecache: bool = True) -> float:
+    def get_accumulated(metric: str, period: str, time_obj: dict, usecache: bool = True) -> float | None:
         """
         Get the accumulated value for a metric for the given period (day, month, week, or year).
         By accumulated we mean the area under the curve. For example the total power generated for a day.
@@ -251,10 +140,10 @@ class SolarData:
         # Get value from cache.
         # If cache is empty or invalid get value from the database. Then store in cache.
         if period == 'year':
-            cache_key = '_'.join(('accum', metric, str(time_obj['year'])))
+            cache_key = period_cache_key('solar', 'accum', metric, str(time_obj['year']))
             cache_val = cache.get(cache_key)
             if (cache_val is None) or (usecache is False):
-                accum_objects = SolarDataModel.objects\
+                accum_objects = readings('solar')\
                     .filter(time_year=time_obj['year']) \
                     .values('time_stamp', metric) \
                     .order_by('time_stamp')
@@ -263,10 +152,10 @@ class SolarData:
             else:
                 accum_value = cache_val
         elif period == 'month':
-            cache_key = '_'.join(('accum', metric, str(time_obj['year']), str(time_obj['month'])))
+            cache_key = period_cache_key('solar', 'accum', metric, str(time_obj['year']), str(time_obj['month']))
             cache_val = cache.get(cache_key)
             if (cache_val is None) or (usecache is False):
-                accum_objects = SolarDataModel.objects \
+                accum_objects = readings('solar') \
                     .filter(time_year=time_obj['year'], time_month=time_obj['month']) \
                     .values('time_stamp', metric)\
                     .order_by('time_stamp')
@@ -275,10 +164,10 @@ class SolarData:
             else:
                 accum_value = cache_val
         elif period == 'week':
-            cache_key = '_'.join(('accum', metric, str(time_obj['year']), 'week', str(time_obj['week'])))
+            cache_key = period_cache_key('solar', 'accum', metric, str(time_obj['year']), 'week', str(time_obj['week']))
             cache_val = cache.get(cache_key)
             if (cache_val is None) or (usecache is False):
-                accum_objects = SolarDataModel.objects \
+                accum_objects = readings('solar') \
                     .filter(time_year=time_obj['year'], time_month=time_obj['month'],
                             time_day__gte=time_obj['week_start_day'], time_day__lte=time_obj['week_end_day']) \
                     .values('time_stamp', metric) \
@@ -288,10 +177,10 @@ class SolarData:
             else:
                 accum_value = cache_val
         elif period == 'day':
-            cache_key = '_'.join(('accum', metric, str(time_obj['year']), str(time_obj['month']), str(time_obj['day'])))
+            cache_key = period_cache_key('solar', 'accum', metric, str(time_obj['year']), str(time_obj['month']), str(time_obj['day']))
             cache_val = cache.get(cache_key)
             if (cache_val is None) or (usecache is False):
-                accum_objects = SolarDataModel.objects \
+                accum_objects = readings('solar') \
                     .filter(time_year=time_obj['year'], time_month=time_obj['month'], time_day=time_obj['day']) \
                     .values('time_stamp', metric) \
                     .order_by('time_stamp')
@@ -301,89 +190,6 @@ class SolarData:
                 accum_value = cache_val
 
         return accum_value
-
-    @staticmethod
-    def store(timestamp: int = 0) -> dict:
-        """
-        Store received weather station data into database.
-
-        :param timestamp: Time data was received.
-        :return: ID of inserted row.
-        """
-
-        # If timestamp is not provided default to now.
-        if timestamp == 0:
-            timestamp = datetime.now().timestamp()
-
-        date_object = datetime.fromtimestamp(timestamp)
-
-        # Get the raw data.
-        grid_data = SolarData.get_grid_data()
-        inverter_data = SolarData.get_inverter_data()
-
-        # Do some calculations.
-        power_consumption = SolarData.get_inst_power_consumption(
-            inverter_data['inverter_ac_power'], grid_data['grid_power_usage_real'])
-
-        # Prepare data object to be stored in database.
-        store_data = {
-            'grid_power_usage_real': grid_data['grid_power_usage_real'],
-            'grid_power_factor': grid_data['grid_power_factor'],
-            'grid_power_apparent': grid_data['grid_power_apparent'],
-            'grid_power_reactive': grid_data['grid_power_reactive'],
-            'grid_ac_voltage': grid_data['grid_ac_voltage'],
-            'grid_ac_current': grid_data['grid_ac_current'],
-            'inverter_ac_frequency': inverter_data['inverter_ac_frequency'],
-            'inverter_ac_current': inverter_data['inverter_ac_current'],
-            'inverter_ac_voltage': inverter_data['inverter_ac_voltage'],
-            'inverter_ac_power': inverter_data['inverter_ac_power'],
-            'inverter_dc_current': inverter_data['inverter_dc_current'],
-            'inverter_dc_voltage': inverter_data['inverter_dc_voltage'],
-            'power_consumption': power_consumption,
-            'time_stamp': timestamp,
-            'time_year': date_object.year,
-            'time_month': date_object.month,
-            'time_day': date_object.day
-        }
-
-        # Update latest, max and min values.
-        timestamp = datetime.now().timestamp()
-        date_object = datetime.fromtimestamp(timestamp)
-        time_obj = {
-            'year': date_object.year,
-            'month': date_object.month,
-            'day': date_object.day
-        }
-
-        # Update caches in a thread so we don't have to wait for a response.
-        x = threading.Thread(target=SolarData.thread_set, args=(store_data, time_obj))
-        x.start()
-
-        # Store data in the database.
-        data_record = SolarDataModel(**store_data)
-        data_record.save()
-
-        # Return ID of inserted row.
-        return {
-            'datarecord': data_record.id,
-            'thread': x
-        }
-
-    @staticmethod
-    def thread_set(store_data: dict, time_obj: dict):
-        """
-        Method called in a thread to update cache values.
-
-        :param store_data:
-        :param time_obj:
-        :return:
-        """
-        for metric, value in store_data.items():
-            if (type(value) is int) or (type(value) is float):
-                # SolarData.set_max(metric, 'day', value, time_obj)
-                # SolarData.set_min(metric, 'day', value, time_obj)
-                SolarData.set_latest(metric, value)
-        connection.close()
 
     @staticmethod
     def get_trend(metric: str, period: str, time_obj: dict) -> list:
@@ -404,18 +210,17 @@ class SolarData:
 
         # TODO: decide if this needs to be cached.
         if period == 'year':
-            SolarDataModel.name
-            trend_data = SolarDataModel.objects.values_list('time_stamp', metric) \
+            trend_data = readings('solar').values_list('time_stamp', metric) \
                 .filter(time_year=trend_year) \
                 .order_by('time_stamp') \
                 .all()
         elif period == 'month':
-            trend_data = SolarDataModel.objects.values_list('time_stamp', metric) \
+            trend_data = readings('solar').values_list('time_stamp', metric) \
                 .filter(time_year=trend_year, time_month=trend_month) \
                 .order_by('time_stamp') \
                 .all()
         elif period == 'day':
-            trend_data = SolarDataModel.objects.values_list('time_stamp', metric) \
+            trend_data = readings('solar').values_list('time_stamp', metric) \
                 .filter(time_year=trend_year, time_month=trend_month, time_day=trend_day) \
                 .order_by('time_stamp') \
                 .all()
@@ -442,11 +247,12 @@ class SolarData:
         # Split out timestamp to date components.
         date_object = SolarData.get_date_obj(timestamp)
 
+        latest = readings('solar').order_by('-time_stamp', '-id').values(*SolarData.solar_metrics).first() or {}
         result_data = {}
 
         for metric in SolarData.solar_metrics:
             result_data[metric] = {}
-            result_data[metric]['latest'] = SolarData.get_latest(metric).get('{0}_latest'.format(metric))
+            result_data[metric]['latest'] = latest.get(metric)
 
             if metric in SolarData.accumulated_metrics:
                 result_data[metric]['day'] = SolarData.get_accumulated(metric, 'day', date_object)
@@ -468,16 +274,15 @@ class SolarData:
                     result_data[metric]['daily_trend'] = UnitConversion.downsample_data(trend_list, 100)
 
         # Get some solar related data from the weather station.
-        result_data['solar_radiation'] = {}
-        result_data['uv_index'] = {}
-        result_data['solar_radiation']['latest'] = WeatherData.get_latest('solar_radiation').get('{0}_latest'.format('solar_radiation'))
-        result_data['uv_index']['latest'] = WeatherData.get_latest('uv_index').get('{0}_latest'.format('uv_index'))
+        light = readings('weather').order_by('-time_stamp', '-id').values('solar_radiation', 'uv_index').first() or {}
+        for metric in ('solar_radiation', 'uv_index'):
+            result_data[metric] = {'latest': light.get(metric)}
 
         return result_data
 
     @staticmethod
     def get_date_range() -> dict:
-        return date_range(SolarDataModel)
+        return date_range(readings('solar'))
 
     @staticmethod
     def get_max(metric: str, period: str, time_obj: dict, usecache: bool = True):
@@ -501,36 +306,30 @@ class SolarData:
         # Get value from cache.
         # If cache is empty or invalid get value from the database. Then store in cache.
         if period == 'year':
-            cache_key = '_'.join(('max', metric, str(max_year)))
+            cache_key = period_cache_key('solar', 'max', metric, str(max_year))
             cache_val = cache.get(cache_key)
             if (cache_val is None) or (usecache is False):
-                max_value = SolarDataModel.objects \
+                max_value = readings('solar') \
                     .filter(time_year=max_year) \
                     .aggregate(Max(metric))
-                if max_value[metric_max] is None:
-                    max_value = {metric_max: 0}
             else:
                 max_value = {metric_max: cache_val}
         elif period == 'month':
-            cache_key = '_'.join(('max', metric, str(max_year), str(max_month)))
+            cache_key = period_cache_key('solar', 'max', metric, str(max_year), str(max_month))
             cache_val = cache.get(cache_key)
             if (cache_val is None) or (usecache is False):
-                max_value = SolarDataModel.objects \
+                max_value = readings('solar') \
                     .filter(time_year=max_year, time_month=max_month) \
                     .aggregate(Max(metric))
-                if max_value[metric_max] is None:
-                    max_value = {metric_max: 0}
             else:
                 max_value = {metric_max: cache_val}
         elif period == 'day':
-            cache_key = '_'.join(('max', metric, str(max_year), str(max_month), str(max_day)))
+            cache_key = period_cache_key('solar', 'max', metric, str(max_year), str(max_month), str(max_day))
             cache_val = cache.get(cache_key)
             if (cache_val is None) or (usecache is False):
-                max_value = SolarDataModel.objects \
+                max_value = readings('solar') \
                     .filter(time_year=max_year, time_month=max_month, time_day=max_day) \
                     .aggregate(Max(metric))
-                if max_value[metric_max] is None:
-                    max_value = {metric_max: 0}
             else:
                 max_value = {metric_max: cache_val}
         return max_value

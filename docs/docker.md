@@ -53,7 +53,7 @@ docker compose --profile solar logs --tail 30 scheduler
 docker compose --profile solar stop scheduler
 ```
 
-The scheduler runs one `queryinverter` command at a time and terminates a slow command after `POLL_SECONDS` (default 20). Run a single scheduler per installation. Re-enable it explicitly after stopping it or restarting the Docker daemon. Station uploads need no polling process. This profile provides the existing inverter poll only. See [the work plan](work-plan.md) for additional adapters, scheduled partition maintenance and collector recovery.
+The scheduler runs one `queryinverter` command at a time and terminates a slow command after `POLL_SECONDS` (default 20). Run a single scheduler per installation. Re-enable it explicitly after stopping it or restarting the Docker daemon. Station uploads need no polling process. The profile defaults to the Fronius adapter. See the [device adapter guide](device-adapters.md) for source settings, replay and migration guidance.
 
 ## Maintenance and recovery
 

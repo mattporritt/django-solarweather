@@ -22,7 +22,7 @@
 # @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
 # ==============================================================================
 
-from django.db import migrations, models
+from django.db import models
 from psqlextra.types import PostgresPartitioningMethod
 from psqlextra.models import PostgresPartitionedModel
 
@@ -35,19 +35,23 @@ class SolarData(PostgresPartitionedModel):
         method = PostgresPartitioningMethod.RANGE
         key = ['time_stamp']
 
-    grid_power_usage_real = models.FloatField()
-    grid_power_factor = models.FloatField()
-    grid_power_apparent = models.FloatField()
-    grid_power_reactive = models.FloatField()
-    grid_ac_voltage = models.FloatField()
-    grid_ac_current = models.FloatField()
-    inverter_ac_frequency = models.FloatField()  # FAC
-    inverter_ac_current = models.FloatField()  # IAC
-    inverter_ac_voltage = models.FloatField()  # UAC
-    inverter_ac_power = models.FloatField()  # PAC
-    inverter_dc_current = models.FloatField()  # IDC
-    inverter_dc_voltage = models.FloatField()  # UDC
-    power_consumption = models.FloatField()
+    source_id = models.CharField(max_length=64, default='legacy-fronius')
+    received_at = models.DateTimeField(null=True, blank=True)
+    quality = models.CharField(max_length=8, default='legacy')
+
+    grid_power_usage_real = models.FloatField(null=True, blank=True)
+    grid_power_factor = models.FloatField(null=True, blank=True)
+    grid_power_apparent = models.FloatField(null=True, blank=True)
+    grid_power_reactive = models.FloatField(null=True, blank=True)
+    grid_ac_voltage = models.FloatField(null=True, blank=True)
+    grid_ac_current = models.FloatField(null=True, blank=True)
+    inverter_ac_frequency = models.FloatField(null=True, blank=True)  # FAC
+    inverter_ac_current = models.FloatField(null=True, blank=True)  # IAC
+    inverter_ac_voltage = models.FloatField(null=True, blank=True)  # UAC
+    inverter_ac_power = models.FloatField(null=True, blank=True)  # PAC
+    inverter_dc_current = models.FloatField(null=True, blank=True)  # IDC
+    inverter_dc_voltage = models.FloatField(null=True, blank=True)  # UDC
+    power_consumption = models.FloatField(null=True, blank=True)
     time_stamp = models.IntegerField(db_index=True)
     time_year = models.IntegerField(db_index=True)
     time_month = models.IntegerField(db_index=True)
@@ -55,6 +59,13 @@ class SolarData(PostgresPartitionedModel):
 
 
     class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=['source_id', 'time_stamp'],
+                condition=~models.Q(quality='legacy'),
+                name='solar_canonical_observation',
+            ),
+        ]
         indexes = [
             models.Index(fields=['time_stamp', 'grid_power_usage_real']),
             models.Index(fields=['time_stamp', 'grid_power_factor']),

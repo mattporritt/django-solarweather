@@ -15,6 +15,10 @@ ALLOWED_HOSTS = [
 TIME_ZONE = os.getenv('TIME_ZONE', 'Australia/Melbourne')
 USE_TZ = True
 SOLAR_API = os.getenv('SOLAR_API', '')
+WEATHER_ADAPTER = os.getenv('WEATHER_ADAPTER', 'weather.adapters.LegacyWeatherAdapter')
+WEATHER_SOURCE_ID = os.getenv('WEATHER_SOURCE_ID', 'legacy-weather')
+SOLAR_ADAPTER = os.getenv('SOLAR_ADAPTER', 'solar.adapters.FroniusAdapter')
+SOLAR_SOURCE_ID = os.getenv('SOLAR_SOURCE_ID', 'legacy-fronius')
 
 DATABASES = {
     'default': {

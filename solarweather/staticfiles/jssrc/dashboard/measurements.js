@@ -11,7 +11,7 @@ export const updateCharts = (charts, data) => {
     for (const {chartObj, dataLabel, invert} of Object.values(charts)) {
         const points = data[dataLabel].daily_trend;
         chartObj.data.labels = points.map(([timestamp]) => clock.format(timestamp * 1000));
-        chartObj.data.datasets[0].data = points.map(([, value]) => invert ? -value : value);
+        chartObj.data.datasets[0].data = points.map(([, value]) => invert && value !== null ? -value : value);
         chartObj.update();
     }
 };

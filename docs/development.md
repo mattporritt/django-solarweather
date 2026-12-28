@@ -40,6 +40,8 @@ Use a stable private secret for a persistent installation. Django reads environm
 | `CACHE_DIR` | Writable application cache directory, defaults to `.cache` in the project root |
 | `SOLAR_API` | Optional Fronius host without a URL scheme. Leave blank for local fixture tests. |
 
+See the [device adapter guide](device-adapters.md) for independently configured sources, partial readings and upgrade verification.
+
 ## Build and verify
 
 ```sh

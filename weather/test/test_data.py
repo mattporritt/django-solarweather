@@ -24,8 +24,8 @@
 
 # Sample of test data that is sent from the weather station.
 test_query_vars = {
-    'ID' : 'IVCTMERN2',
-    'PASSWORD': 'reflhd33',
+    'ID' : 'synthetic-station',
+    'PASSWORD': 'synthetic-password',
     'indoortempf': '68.0',
     'tempf': '52.5',
     'dewptf': '45.5',

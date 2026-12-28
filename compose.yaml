@@ -26,6 +26,10 @@ x-app: &app
     POSTGRES_USER: ${POSTGRES_USER:-solarweather}
     POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     WEB_CONCURRENCY: ${WEB_CONCURRENCY:-2}
+    WEATHER_ADAPTER: ${WEATHER_ADAPTER-weather.adapters.LegacyWeatherAdapter}
+    WEATHER_SOURCE_ID: ${WEATHER_SOURCE_ID:-legacy-weather}
+    SOLAR_ADAPTER: ${SOLAR_ADAPTER-solar.adapters.FroniusAdapter}
+    SOLAR_SOURCE_ID: ${SOLAR_SOURCE_ID:-legacy-fronius}
     SOLAR_API: ${SOLAR_API:-}
     POLL_SECONDS: ${POLL_SECONDS:-20}
   depends_on:

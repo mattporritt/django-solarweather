@@ -122,7 +122,14 @@ class UnitConversion:
         downsampled_list = list()
 
         for data_tuple in data_table:
-            if counter < sample_size:
+            if data_tuple[1] is None:
+                if counter:
+                    downsampled_list.append((int(time_count / counter), total_count / counter))
+                downsampled_list.append(data_tuple)
+                counter = 0
+                time_count = 0
+                total_count = 0
+            elif counter < sample_size:
                 time_count += data_tuple[0]
                 total_count += data_tuple[1]
                 counter += 1
