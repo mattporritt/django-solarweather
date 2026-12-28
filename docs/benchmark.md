@@ -8,20 +8,22 @@ From the repository root use a non-root Linux or macOS account, a Python environ
 
 ```sh
 python -m unittest benchmarks.test_dashboard
-python -m benchmarks.dashboard --days 1 --clients 1 --repeats 1
+python -m benchmarks.dashboard --days 1 --clients 1 --repeats 1 --check-responses
 python -m benchmarks.dashboard --days 1 31 365 --clients 1 4 --repeats 5 \
     --solar 20 --weather 60 --host-notes "CPU model, RAM, storage, limits and competing workload"
 ```
 
-The default run covers days 1 and 31. Specify both days to calculate growth. Cadences are seconds per observation. The runner prints its report path under `_smoke_test/benchmark/`. Each JSON report includes configuration, per-request samples, percentiles, misses, insert lag, resources and query plans. Review machine paths and host notes before sharing extracts. Budget misses are reported without failing the command so that a baseline can be captured even with broken routes. Database setup or row-count failures abort the run.
+The one-day smoke run checks that the database contains the expected 4,320 solar and 1,440 weather observations at the default cadences and that all eight requests return a measurement from the synthetic sources. Use `--check-responses` to make a missing measurement or failed response exit with an error. Performance budget misses remain in the report.
+
+The default run covers days 1 and 31. Specify both days to calculate growth. Cadences are seconds per observation. The runner prints its report path under `_smoke_test/benchmark/`. Each JSON report includes configuration, per-request samples, percentiles, misses, insert lag, resources and query plans. Review machine paths and host notes before sharing extracts. Database setup or row-count failures abort the run.
 
 The runner creates a private Unix-socket PostgreSQL cluster, checks the data directory before migrations, and uses its own Django settings and filesystem cache. It refuses existing Django settings and libpq overrides that could redirect the connection. It accepts no database URL. It stops and removes the temporary cluster on exit. Use a short checkout path if the socket path exceeds the platform limit.
 
 ## Method and limits
 
-- One synthetic source per domain, monthly partitions and fixed Melbourne calendar dates in 2025. Bulk seed in weekly transactions. Progress to each requested checkpoint in the same database. An overnight DST change affects the elapsed seconds, not the local calendar day.
+- One synthetic source per domain, monthly partitions and fixed Melbourne calendar dates in 2025. The benchmark settings select the same synthetic source IDs used for inserts. Bulk seed in weekly transactions. Progress to each requested checkpoint in the same database. An overnight DST change affects the elapsed seconds, not the local calendar day.
 - For each client count and endpoint, run a cold set followed by a warm set. Clear the application cache before each cold wave. The last cold wave primes the warm set. Keep PostgreSQL and OS buffers intact. Each wave releases all clients and a database writer together. Parallel requests can share cache entries.
-- A wave advances simulated time by the longer sampling interval. At defaults the writer inserts three solar samples and one weather sample in two SQL statements. The last wave ends at the next local midnight. Verify cumulative row counts after each checkpoint. Lag is time from release to each insert completing. The synthetic writer bypasses device I/O, validation and cache-update threads, so this measures concurrent storage pressure and exposes read-path cache misses. Latest-value caches can be empty.
+- A wave advances simulated time by the longer sampling interval. At defaults the writer inserts three solar samples and one weather sample in two SQL statements. The last wave ends at the next local midnight. Verify cumulative row counts after each checkpoint. Lag is time from release to each insert completing. The synthetic writer bypasses device I/O, ingestion validation and period cache invalidation. The run measures concurrent storage and dashboard reads, with latest values read from the database.
 - Use real Django test-client requests to `/dataajax/` in one Python process with fixed observation timestamps. This excludes the network, browser, production middleware and Gunicorn worker scheduling. Responses must be successful and contain the expected domain metric. Failed requests appear separately from successful timings.
 - Measure elapsed time, SQL cursor execution, Python energy integration including lazy row conversion (minus nested SQL execution), JSON response construction, query count and response bytes. Per-metric nearest-rank percentiles are independent. Replay the slowest captured SELECT per endpoint and client count after timing using `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)`. Inspect the plan tree for actual rows, shared hits, reads and temporary blocks.
 - Resource figures cover the request waves. CPU and block I/O are Python process deltas. Peak RSS is the process lifetime high-water mark. PostgreSQL block and temporary-file counters can lag and include preceding seed work. WAL bytes estimate write volume. OS caching means these counters cannot establish physical disk utilisation. Monitor the host separately during the shared-host trial.

@@ -80,10 +80,13 @@ def request(barrier, endpoint, timestamp):
     row.update(status=response.status_code, response_bytes=len(response.content))
     if response.exc_info:
         row["error"] = str(response.exc_info[1])
-    elif response.status_code != 200 or response.headers["Content-Type"] != "application/json" or not response.json().get(
-        "indoor_temp" if dashboard == "weather" else "inverter_ac_power"
-    ):
+    elif response.status_code != 200 or response.headers["Content-Type"] != "application/json":
         row["error"] = "Missing dashboard data"
+    else:
+        metric = "indoor_temp" if dashboard == "weather" else "inverter_ac_power"
+        field = "daily_max" if mode == "history" else "latest"
+        if response.json().get(metric, {}).get(field) is None:
+            row["error"] = f"Missing dashboard measurement: {metric}.{field}"
     return row, slowest
 
 
@@ -187,7 +190,7 @@ def run_day(args, sources, previous, day):
         **{key: value - io[key] for key, value in postgres_io().items()},
     }
     counts = {}
-    for name, (_, cadence) in sources.items():
+    for name, (_, cadence, _) in sources.items():
         with connection.cursor() as cursor:
             cursor.execute(f"SELECT count(*) FROM {name}_{name}data")
             counts[name] = cursor.fetchone()[0]
@@ -218,6 +221,7 @@ def arguments(argv):
     parser.add_argument("--solar", type=int, default=20, help="solar interval in seconds")
     parser.add_argument("--weather", type=int, default=60, help="weather interval in seconds")
     parser.add_argument("--host-notes", default="unrestricted local run")
+    parser.add_argument("--check-responses", action="store_true", help="fail if any dashboard response lacks data")
     args = parser.parse_args(argv)
     if min(args.solar, args.weather) < 5 or args.repeats < 1:
         parser.error("Set both intervals to at least five seconds and repeats to at least one")
@@ -249,6 +253,13 @@ def main():
             report["growth"] = growth(report["days"])
             path.write_text(json.dumps(report, indent=2, default=str) + "\n")
         print("Warm p95 month-end/day-one", report["growth"])
+        if args.check_responses and any(
+            phase["failures"]
+            for day in report["days"].values()
+            for endpoint in day["requests"].values()
+            for phase in endpoint.values()
+        ):
+            raise SystemExit("Benchmark dashboard smoke check failed")
 
 
 if __name__ == "__main__":

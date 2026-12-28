@@ -26,7 +26,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.core.cache import cache
 from weather.weatherdata import WeatherData
 from solar.solardata import SolarData
-from datetime import datetime
+from django.utils.timezone import localtime
 import time
 
 
@@ -34,14 +34,12 @@ class Command(BaseCommand):
     help = 'Clears the application cache'
 
     def handle(self, *args, **options):
-        timestamp = datetime.now().timestamp()
-        date_object = datetime.fromtimestamp(timestamp)
+        date_object = localtime()
         time_obj = {
             'year': date_object.year,
             'month': date_object.month,
             'day': date_object.day
         }
-
 
         # Clear caches.
         cache.clear()
@@ -62,33 +60,24 @@ class Command(BaseCommand):
         weather_set_start_time = time.time()
         for metric, value in weather_data.items():
             WeatherData.set_max(metric, 'day', value['daily_max'], time_obj)
-            WeatherData.set_max(metric, 'month', value['monthly_min'], time_obj)
+            WeatherData.set_max(metric, 'month', value['monthly_max'], time_obj)
             WeatherData.set_max(metric, 'year', value['yearly_max'], time_obj)
 
-            WeatherData.set_min(metric, 'day', value['daily_max'], time_obj)
+            WeatherData.set_min(metric, 'day', value['daily_min'], time_obj)
             WeatherData.set_min(metric, 'month', value['monthly_min'], time_obj)
             WeatherData.set_min(metric, 'year', value['yearly_min'], time_obj)
-
-            WeatherData.set_latest(metric, value['latest'])
         self.stdout.write(self.style.SUCCESS('Weather cache set: {0:.1f} seconds'.format(time.time() - weather_set_start_time)))
         self.stdout.write('\n')
 
         self.stdout.write(self.style.SUCCESS('Getting Solar data...'))
         solar_start_time = time.time()
-        solar_data = SolarData.get_data()
+        SolarData.get_data()
         self.stdout.write(self.style.SUCCESS('Solar data fetched: {0:.1f} seconds'.format(time.time() - solar_start_time)))
         self.stdout.write('\n')
 
         self.stdout.write(self.style.SUCCESS('Setting Solar data cache...'))
         solar_set_start_time = time.time()
-        for metric, value in solar_data.items():
-            if metric == 'solar_radiation' or metric == 'uv_index':
-                continue
-            SolarData.get_accumulated(metric, 'day', time_obj, False)
-            SolarData.get_accumulated(metric, 'month', time_obj, False)
-            SolarData.get_accumulated(metric, 'year',time_obj, False)
-
-            SolarData.set_latest(metric, value['latest'])
+        SolarData.get_period_energy('year', time_obj)
         self.stdout.write(self.style.SUCCESS('Solar cache set: {0:.1f} seconds'.format(time.time() - solar_set_start_time)))
         self.stdout.write('\n')
 

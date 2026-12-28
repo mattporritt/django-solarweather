@@ -23,25 +23,17 @@
 # ==============================================================================
 
 from django.http import HttpResponse
-from weather.weatherdata import WeatherData
+from django.views.decorators.http import require_GET
+
+from system.observations import AdapterUnavailable, InvalidObservation, collect
 
 
+@require_GET
 def index(request):
-    """
-    This view processes the data sent by the weather station
-
-    :param request:
-    :return:
-    """
-    request_data = request.GET
-
-    weather_data = WeatherData()
-    weather_data.store(request_data)
-
-    response = HttpResponse()
-    response.headers['Content-Type'] = 'text/plain; charset=utf-8'
-    response.content = 'success'
-
-    # Return a simple response
-    return response
-
+    try:
+        collect('weather', 'push', request.GET)
+    except AdapterUnavailable:
+        return HttpResponse('Source unavailable', status=404, content_type='text/plain')
+    except InvalidObservation:
+        return HttpResponse('Invalid observation', status=400, content_type='text/plain')
+    return HttpResponse('success', content_type='text/plain')

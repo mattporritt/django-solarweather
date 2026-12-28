@@ -24,10 +24,10 @@
 
 from django.test import TestCase
 from weather.weatherdata import WeatherData
-from weather.models import WeatherData as WeatherDataModel
 import weather.test.test_data as test_data
 from django.core.cache import cache
 from datetime import datetime
+from system.observations import collect, period_cache_key
 
 import logging
 
@@ -45,10 +45,14 @@ class WeatherDataUnitTestCase(TestCase):
         Test storing weather data in the database
         """
 
-        weather_data = WeatherData()
-        store_result = weather_data.store(test_data.test_query_vars)
-        store_result['thread'].join()
-        data_record = WeatherDataModel.objects.get(id=store_result['datarecord'])
+        legacy, created = collect('weather', 'push', test_data.test_query_vars)
+        self.assertFalse(created)
+        self.assertEqual(legacy.quality, 'legacy')
+        self.assertIsNone(legacy.received_at)
+
+        new_sample = {**test_data.test_query_vars, 'dateutc': '2021-06-17 05:08:29'}
+        data_record, created = collect('weather', 'push', new_sample)
+        self.assertTrue(created)
 
         self.assertEqual(data_record.software_type, 'EasyWeatherV1.5.9')
 
@@ -169,7 +173,7 @@ class WeatherDataUnitTestCase(TestCase):
         # If this test was ever run in a production environment it would clear all caches
         cache.clear()
 
-        cache_key = 'max_solar_radiation_2021'
+        cache_key = period_cache_key('weather', 'max', 'solar_radiation', 2021)
 
         date_object = datetime.fromtimestamp(1623906568)
         time_obj = {
@@ -206,7 +210,7 @@ class WeatherDataUnitTestCase(TestCase):
             'day': date_object.day
         }
 
-        cache_key = 'max_solar_radiation_2021_6'
+        cache_key = period_cache_key('weather', 'max', 'solar_radiation', 2021, 6)
         weather_data = WeatherData()
 
         # Initially caches should be empty.
@@ -251,7 +255,7 @@ class WeatherDataUnitTestCase(TestCase):
             'day': date_object.day
         }
 
-        cache_key = 'max_solar_radiation_2021_6_17'
+        cache_key = period_cache_key('weather', 'max', 'solar_radiation', 2021, 6, 17)
         weather_data = WeatherData()
 
         # Initially caches should be empty.
@@ -289,7 +293,7 @@ class WeatherDataUnitTestCase(TestCase):
         # If this test was ever run in a production environment it would clear all caches
         cache.clear()
 
-        cache_key = 'min_outdoor_temp_2021'
+        cache_key = period_cache_key('weather', 'min', 'outdoor_temp', 2021)
 
         date_object = datetime.fromtimestamp(1623906568)
         time_obj = {
@@ -328,7 +332,7 @@ class WeatherDataUnitTestCase(TestCase):
             'day': date_object.day
         }
 
-        cache_key = 'min_outdoor_temp_2021_6'
+        cache_key = period_cache_key('weather', 'min', 'outdoor_temp', 2021, 6)
         weather_data = WeatherData()
 
         # Initially caches should be empty.
@@ -373,7 +377,7 @@ class WeatherDataUnitTestCase(TestCase):
             'day': date_object.day
         }
 
-        cache_key = 'min_outdoor_temp_2021_6_17'
+        cache_key = period_cache_key('weather', 'min', 'outdoor_temp', 2021, 6, 17)
         weather_data = WeatherData()
 
         # Initially caches should be empty.
@@ -401,48 +405,6 @@ class WeatherDataUnitTestCase(TestCase):
         # Now check cache contains value.
         cache_val = cache.get(cache_key)
         self.assertEqual(cache_val, 9.278)
-
-    def test_set_latest(self):
-        """
-        Test setting the latest value.
-        """
-
-        # Start by clearing the cache.
-        # If this test was ever run in a production environment it would clear all caches
-        cache.clear()
-
-        cache_key = 'outdoor_temp_latest'
-        weather_data = WeatherData()
-
-        # Initially caches should be empty.
-        cache_val = cache.get(cache_key)
-        self.assertIsNone(cache_val)
-
-        # Initial should be false as less than the current min
-        set_result = weather_data.set_latest('outdoor_temp', 10.277)
-        self.assertEqual(set_result.get('outdoor_temp_latest'), 10.277)
-
-    def test_get_latest(self):
-        """
-        Test getting the latest value.
-        """
-
-        # Start by clearing the cache.
-        # If this test was ever run in a production environment it would clear all caches
-        cache.clear()
-
-        cache_key = 'outdoor_temp_latest'
-        weather_data = WeatherData()
-
-        # Initially caches should be empty.
-        cache_val = cache.get(cache_key)
-        self.assertIsNone(cache_val)
-
-        cache.set(cache_key, 10.277)
-
-        # Initial should be false as less than the current min
-        set_result = weather_data.get_latest('outdoor_temp')
-        self.assertEqual(set_result.get('outdoor_temp_latest'), 10.277)
 
     def test_get_data(self):
         """

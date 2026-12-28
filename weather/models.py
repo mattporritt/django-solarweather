@@ -22,7 +22,7 @@
 # @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
 # ==============================================================================
 
-from django.db import migrations, models
+from django.db import models
 from psqlextra.types import PostgresPartitioningMethod
 from psqlextra.models import PostgresPartitionedModel
 
@@ -34,38 +34,49 @@ class WeatherData(PostgresPartitionedModel):
         method = PostgresPartitioningMethod.RANGE
         key = ['time_stamp']
 
-    indoor_temp = models.FloatField()
-    outdoor_temp = models.FloatField()
-    indoor_feels_temp = models.FloatField()
-    outdoor_feels_temp = models.FloatField()
-    indoor_dew_temp = models.FloatField()
-    outdoor_dew_temp = models.FloatField()
-    dew_point = models.FloatField()
-    wind_chill = models.FloatField()
-    indoor_humidity = models.FloatField()
-    outdoor_humidity = models.FloatField()
-    wind_speed = models.FloatField()
-    wind_gust = models.FloatField()
-    wind_direction = models.FloatField()
-    absolute_pressure = models.FloatField()
-    pressure = models.FloatField()
-    rain = models.FloatField()
-    daily_rain = models.FloatField()
-    weekly_rain = models.FloatField()
-    monthly_rain = models.FloatField()
-    solar_radiation = models.FloatField()
-    uv_index = models.IntegerField()
+    source_id = models.CharField(max_length=64, default='legacy-weather')
+    received_at = models.DateTimeField(null=True, blank=True)
+    quality = models.CharField(max_length=8, default='legacy')
+
+    indoor_temp = models.FloatField(null=True, blank=True)
+    outdoor_temp = models.FloatField(null=True, blank=True)
+    indoor_feels_temp = models.FloatField(null=True, blank=True)
+    outdoor_feels_temp = models.FloatField(null=True, blank=True)
+    indoor_dew_temp = models.FloatField(null=True, blank=True)
+    outdoor_dew_temp = models.FloatField(null=True, blank=True)
+    dew_point = models.FloatField(null=True, blank=True)
+    wind_chill = models.FloatField(null=True, blank=True)
+    indoor_humidity = models.FloatField(null=True, blank=True)
+    outdoor_humidity = models.FloatField(null=True, blank=True)
+    wind_speed = models.FloatField(null=True, blank=True)
+    wind_gust = models.FloatField(null=True, blank=True)
+    wind_direction = models.FloatField(null=True, blank=True)
+    absolute_pressure = models.FloatField(null=True, blank=True)
+    pressure = models.FloatField(null=True, blank=True)
+    rain = models.FloatField(null=True, blank=True)
+    daily_rain = models.FloatField(null=True, blank=True)
+    weekly_rain = models.FloatField(null=True, blank=True)
+    monthly_rain = models.FloatField(null=True, blank=True)
+    solar_radiation = models.FloatField(null=True, blank=True)
+    uv_index = models.IntegerField(null=True, blank=True)
     date_utc = models.DateTimeField()
     time_stamp = models.IntegerField(db_index=True)
     time_year = models.IntegerField(db_index=True)
     time_month = models.IntegerField(db_index=True)
     time_day = models.IntegerField(db_index=True)
-    software_type = models.CharField(max_length=100)
-    action = models.CharField(max_length=100)
-    real_time = models.IntegerField()
-    radio_freq = models.IntegerField()
+    software_type = models.CharField(max_length=100, null=True, blank=True)
+    action = models.CharField(max_length=100, null=True, blank=True)
+    real_time = models.IntegerField(null=True, blank=True)
+    radio_freq = models.IntegerField(null=True, blank=True)
 
     class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=['source_id', 'time_stamp'],
+                condition=~models.Q(quality='legacy'),
+                name='weather_canonical_observation',
+            ),
+        ]
         indexes = [
             models.Index(fields=['indoor_temp', 'time_year']),
             models.Index(fields=['outdoor_temp', 'time_year']),

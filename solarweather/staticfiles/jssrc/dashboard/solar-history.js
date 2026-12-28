@@ -24,7 +24,7 @@
 
 'use strict';
 
-import {updateCharts} from './measurements.js';
+import {reading, updateCharts} from './measurements.js';
 
 import {setupHistory} from './history.js';
 
@@ -166,47 +166,21 @@ const updateDashboard = (data) => {
 
     const solarGenerationTotal = document.getElementById('solar-generation-total');
 
-    // Handle some potential null conditions.
-    const peakUsageNowVal = data.power_consumption.daily_max ? data.power_consumption.daily_max : 0;
-    const peakUsageFromSolarVal = data.inverter_ac_power.daily_max? data.inverter_ac_power.daily_max : 0;
-    const peakUsageFromGridVal = data.grid_power_usage_real.daily_max? data.grid_power_usage_real.daily_max : 0;
+    const generated = data.inverter_ac_power;
+    const used = data.power_consumption;
+    peakUsageNow.textContent = reading(used.daily_max, 3, 1000);
+    peakUsageFromSolar.textContent = reading(generated.daily_max, 3, 1000);
+    peakUsageFromGrid.textContent = reading(data.grid_power_usage_real.daily_max, 3, 1000);
 
-    const generatedDayVal = data.inverter_ac_power.day ? data.inverter_ac_power.day : 0;
-    const generatedWeekVal = data.inverter_ac_power.week ? data.inverter_ac_power.week : 0;
-    const generatedMonthVal = data.inverter_ac_power.month ? data.inverter_ac_power.month : 0;
-    const usedDayVal = data.power_consumption.day ? data.power_consumption.day : 0;
-    const usedWeekVal = data.power_consumption.week ? data.power_consumption.week : 0;
-    const usedMonthVal = data.power_consumption.month ? data.power_consumption.month : 0;
+    generatedDay.textContent = reading(generated.day, 3, 1000);
+    generatedWeek.textContent = reading(generated.week, 1, 1000);
+    generatedMonth.textContent = reading(generated.month, 1, 1000);
+    usedDay.textContent = reading(used.day, 3, 1000);
+    usedWeek.textContent = reading(used.week, 1, 1000);
+    usedMonth.textContent = reading(used.month, 1, 1000);
 
-    // Calculations.
-    const peakUsageNowValFloat = Number.parseFloat(peakUsageNowVal) / 1000;
-    const peakUsageFromSolarValFloat = Number.parseFloat(peakUsageFromSolarVal) / 1000;
-    const peakUsageFromGridValFloat = Number.parseFloat(peakUsageFromGridVal) / 1000;
-
-    const generatedDayValFloat = Number.parseFloat(generatedDayVal) / 1000;
-    const generatedWeekValFloat = Number.parseFloat(generatedWeekVal) / 1000;
-    const generatedMonthValFloat = Number.parseFloat(generatedMonthVal) / 1000;
-    const usedDayValFloat = Number.parseFloat(usedDayVal) / 1000;
-    const usedWeekValFloat = Number.parseFloat(usedWeekVal) / 1000;
-    const usedMonthValFloat = Number.parseFloat(usedMonthVal) / 1000;
-
-    const energyBalanceSurplusVal = generatedDayValFloat - usedDayValFloat;
-
-    // Set the values.
-    peakUsageNow.innerHTML = peakUsageNowValFloat.toFixed(3);
-    peakUsageFromSolar.innerHTML = peakUsageFromSolarValFloat.toFixed(3);
-    peakUsageFromGrid.innerHTML = peakUsageFromGridValFloat.toFixed(3);
-
-    generatedDay.innerHTML = generatedDayValFloat.toFixed(3);
-    generatedWeek.innerHTML = generatedWeekValFloat.toFixed(1);
-    generatedMonth.innerHTML = generatedMonthValFloat.toFixed(1);
-    usedDay.innerHTML = usedDayValFloat.toFixed(3);
-    usedWeek.innerHTML = usedWeekValFloat.toFixed(1);
-    usedMonth.innerHTML = usedMonthValFloat.toFixed(1);
-
-    energyBalanceSurplus.innerHTML = energyBalanceSurplusVal.toFixed(3);
-
-    solarGenerationTotal.innerHTML = generatedDayValFloat.toFixed(3);
+    energyBalanceSurplus.textContent = reading(data.energy_balance.day, 3, 1000);
+    solarGenerationTotal.textContent = generatedDay.textContent;
 
     updateCharts(solarCharts, data);
 

@@ -6,9 +6,9 @@ from django.db.models import Max, Min
 from django.utils.timezone import get_default_timezone
 
 
-def date_range(model):
+def date_range(readings):
     """Read both bounds in one query, independently for each dashboard."""
-    bounds = model.objects.aggregate(first=Min("time_stamp"), last=Max("time_stamp"))
+    bounds = readings.aggregate(first=Min("time_stamp"), last=Max("time_stamp"))
     if bounds["first"] is None:
         return {"minimum": "", "maximum": "", "value": ""}
 

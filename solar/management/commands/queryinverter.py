@@ -22,19 +22,19 @@
 # @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
 # ==============================================================================
 
-from django.core.management.base import BaseCommand
-from solar.solardata import SolarData
+from django.core.management.base import BaseCommand, CommandError
+
+from system.observations import AdapterUnavailable, InvalidObservation, collect
 
 
 class Command(BaseCommand):
-    help = 'Query the inverter for latest data.'
+    help = 'Collect the latest observation from the configured solar source.'
 
     def handle(self, *args, **options):
-        """
-        Process the command line getting of inverter data.
-        """
+        try:
+            _, created = collect('solar', 'pull')
+        except (AdapterUnavailable, InvalidObservation) as exc:
+            raise CommandError(str(exc)) from exc
 
-        solar_data = SolarData()
-        solar_data.store()
-
-        self.stdout.write(self.style.SUCCESS('Successfully processed data.'))
+        message = 'Successfully processed data.' if created else 'Observation already stored.'
+        self.stdout.write(self.style.SUCCESS(message))
