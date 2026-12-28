@@ -64,6 +64,7 @@ jobs:
     env:
       COMPOSE_PROJECT_NAME: solarweather-ci
       WEB_PORT: '18000'
+      SOLAR_API: inverter.invalid
       SOLARWEATHER_PROXY_NETWORK: solarweather-ci-proxy
     steps:
       - uses: actions/checkout@v4
