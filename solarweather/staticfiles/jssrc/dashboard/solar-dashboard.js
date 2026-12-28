@@ -24,6 +24,8 @@
 
 'use strict';
 
+import {reading, updateCharts} from './measurements.js';
+
 import {setup} from './controls.js';
 
 /**
@@ -122,62 +124,6 @@ class SolarChartConfig {
 let Chart;
 
 /**
- * Update the graphs.
- *
- * @param {String} chartName The chart to update.
- * @param {Object} updateData The data to update the charts with.
- */
-const updateGraphs = (chartName, updateData) => {
-    solarCharts[chartName].chartObj.data.labels = updateData.labels;
-    solarCharts[chartName].chartObj.data.datasets[0].data = updateData.values;
-    solarCharts[chartName].chartObj.update();
-};
-
-/**
- * Format the timestamps given in the trend data into readable times.
- *
- *  @param {Object} data The data to update the charts with.
- *  @return {Promise} The data processed.
- */
-const formatDate = (data) => {
-    const labelDates = [];
-    return new Promise((resolve, reject) => {
-        data.labels.forEach((label) =>{
-            const dateObj = new Date(label * 1000);
-            const hours = dateObj.getHours();
-            const minutes = '0' + dateObj.getMinutes();
-            const strftimetime = hours + ':' + minutes.substr(-2); // Will display time in 10:30 format.
-            labelDates.push(strftimetime);
-        });
-        resolve({'labels': labelDates, 'values': data.values});
-    });
-};
-
-/**
- * Format the trend data ready for the charts.
- *
- * @param {Object} data The data to update the charts with.
- * @param {Boolean} invert True if data values should be inverted.
- * @return {Promise} The data processed.
- */
-const formatTrend = (data, invert) => {
-    const labels = [];
-    const values = [];
-
-    return new Promise((resolve, reject) => {
-        data.forEach((datapair) =>{
-            labels.push(datapair[0]);
-            if (invert === true) {
-                values.push(datapair[1] * -1);
-            } else {
-                values.push(datapair[1]);
-            }
-        });
-        resolve({'labels': labels, 'values': values});
-    });
-};
-
-/**
  * Update the dashboard
  *
  * @param {Object} data The raw data to use to update dashboard.
@@ -228,65 +174,27 @@ const updateDashboard = (data) => {
 
     const solarGenerationTotal = document.getElementById('solar-generation-total');
 
-    // Handle some potential null conditions.
-    const currentUsageNowVal = data.power_consumption.latest ? data.power_consumption.latest : 0;
-    const currentUsageFromSolarVal = data.inverter_ac_power.latest? data.inverter_ac_power.latest : 0;
-    const currentUsageFromGridVal = data.grid_power_usage_real.latest? data.grid_power_usage_real.latest : 0;
+    const generated = data.inverter_ac_power;
+    const used = data.power_consumption;
+    const hasData = generated.daily_trend.length > 0;
 
-    const generatedDayVal = data.inverter_ac_power.day ? data.inverter_ac_power.day : 0;
-    const generatedWeekVal = data.inverter_ac_power.week ? data.inverter_ac_power.week : 0;
-    const generatedMonthVal = data.inverter_ac_power.month ? data.inverter_ac_power.month : 0;
-    const usedDayVal = data.power_consumption.day ? data.power_consumption.day : 0;
-    const usedWeekVal = data.power_consumption.week ? data.power_consumption.week : 0;
-    const usedMonthVal = data.power_consumption.month ? data.power_consumption.month : 0;
+    currentUsageNow.textContent = reading(used.latest, 3, 1000);
+    currentUsageFromSolar.textContent = reading(generated.latest, 3, 1000);
+    currentUsageFromGrid.textContent = reading(data.grid_power_usage_real.latest, 3, 1000);
 
-    const currentUvIndexVal = data.uv_index.latest ? data.uv_index.latest : 0;
-    const currentLightIntensityVal = data.solar_radiation.latest ? data.solar_radiation.latest : 0;
+    generatedDay.textContent = hasData ? reading(generated.day, 3, 1000) : '—';
+    generatedWeek.textContent = reading(generated.week, 1, 1000);
+    generatedMonth.textContent = reading(generated.month, 1, 1000);
+    usedDay.textContent = hasData ? reading(used.day, 3, 1000) : '—';
+    usedWeek.textContent = reading(used.week, 1, 1000);
+    usedMonth.textContent = reading(used.month, 1, 1000);
 
-    // Calculations.
-    const currentUsageNowValFloat = Number.parseFloat(currentUsageNowVal) / 1000;
-    const currentUsageFromSolarValFloat = Number.parseFloat(currentUsageFromSolarVal) / 1000;
-    const currentUsageFromGridValFloat = Number.parseFloat(currentUsageFromGridVal) / 1000;
+    currentUvIndex.textContent = reading(data.uv_index.latest, 0);
+    currentLightIntensity.textContent = reading(data.solar_radiation.latest, 2);
+    energyBalanceSurplus.textContent = hasData ? reading(generated.day - used.day, 3, 1000) : '—';
+    solarGenerationTotal.textContent = generatedDay.textContent;
 
-    const generatedDayValFloat = Number.parseFloat(generatedDayVal) / 1000;
-    const generatedWeekValFloat = Number.parseFloat(generatedWeekVal) / 1000;
-    const generatedMonthValFloat = Number.parseFloat(generatedMonthVal) / 1000;
-    const usedDayValFloat = Number.parseFloat(usedDayVal) / 1000;
-    const usedWeekValFloat = Number.parseFloat(usedWeekVal) / 1000;
-    const usedMonthValFloat = Number.parseFloat(usedMonthVal) / 1000;
-
-    const energyBalanceSurplusVal = generatedDayValFloat - usedDayValFloat;
-
-    // Set the values.
-    currentUsageNow.innerHTML = currentUsageNowValFloat.toFixed(3);
-    currentUsageFromSolar.innerHTML = currentUsageFromSolarValFloat.toFixed(3);
-    currentUsageFromGrid.innerHTML = currentUsageFromGridValFloat.toFixed(3);
-
-    generatedDay.innerHTML = generatedDayValFloat.toFixed(3);
-    generatedWeek.innerHTML = generatedWeekValFloat.toFixed(1);
-    generatedMonth.innerHTML = generatedMonthValFloat.toFixed(1);
-    usedDay.innerHTML = usedDayValFloat.toFixed(3);
-    usedWeek.innerHTML = usedWeekValFloat.toFixed(1);
-    usedMonth.innerHTML = usedMonthValFloat.toFixed(1);
-
-    currentUvIndex.innerHTML = currentUvIndexVal;
-    currentLightIntensity.innerHTML = currentLightIntensityVal.toFixed(2); // Max resolution from station is this.
-
-    energyBalanceSurplus.innerHTML = energyBalanceSurplusVal.toFixed(3);
-
-    solarGenerationTotal.innerHTML = generatedDayValFloat.toFixed(3);
-
-    // Update the charts.
-    for (const chartName in solarCharts) {
-        if ({}.hasOwnProperty.call(solarCharts, chartName)) {
-            const trendName = solarCharts[chartName].dataLabel;
-            formatTrend(data[trendName].daily_trend, solarCharts[chartName].invert)
-                .then(formatDate)
-                .then((trendData) => {
-                    updateGraphs(chartName, trendData);
-                });
-        }
-    }
+    updateCharts(solarCharts, data);
 
     // Remove the blur effect etc.
     currentUsageSpinner.style.display = 'none';

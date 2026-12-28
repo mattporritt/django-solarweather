@@ -25,7 +25,9 @@
 from weather.models import WeatherData as WeatherDataModel
 from django.db.models import Max, Min
 from system.conversion import UnitConversion
-from datetime import datetime
+from system.history import date_range
+from datetime import datetime, timedelta
+from django.utils.timezone import get_default_timezone
 from django.conf import settings
 from django.core.cache import cache
 import math
@@ -584,42 +586,34 @@ class WeatherData:
         return list(trend_data)
 
     @staticmethod
-    def get_date_range() -> dict:
-        """
-        Get the max and min date for the data,
-        as well as todays date. All formatted,
-        for the date selector.
-
-        :return context: The dict with the date information.
-        """
-
-        # Cache max and min values. Min can be cached for ages.
-        max_cache_key = 'select_date_max'
-        max_cache_val = cache.get(max_cache_key)
-
-        min_cache_key = 'select_date_min'
-        min_cache_val = cache.get(min_cache_key)
-
-        if max_cache_val is None:
-            max_value = WeatherDataModel.objects.aggregate(Max('time_stamp'))
-            maximum = datetime.fromtimestamp(max_value['time_stamp__max']).strftime("%Y-%m-%d")
-            cache.set(max_cache_key, maximum, 600)
-        else:
-            maximum = max_cache_val
-
-        if min_cache_val is None:
-            min_value = WeatherDataModel.objects.aggregate(Min('time_stamp'))
-            minimum = datetime.fromtimestamp(min_value['time_stamp__min']).strftime("%Y-%m-%d")
-            cache.set(min_cache_key, minimum, 86400)
-        else:
-            minimum = min_cache_val
-
-        today = datetime.now().strftime("%Y-%m-%d")
-
-        context = {
-            'minimum': minimum,
-            'maximum': maximum,
-            'value': today,
+    def get_history(timestamp: int) -> dict:
+        """Use the selected day's final observation, never the live cache."""
+        start = datetime.fromtimestamp(timestamp, get_default_timezone()).replace(
+            hour=0, minute=0, second=0, microsecond=0, fold=0
+        )
+        readings = WeatherDataModel.objects.filter(
+            time_stamp__gte=int(start.timestamp()),
+            time_stamp__lt=int((start + timedelta(days=1)).timestamp()),
+        )
+        last = readings.order_by('-time_stamp', '-id').values(*WeatherData.weather_metrics).first()
+        if last is None:
+            return {}
+        extrema = readings.aggregate(
+            *(aggregate(metric) for metric in last for aggregate in (Min, Max))
+        )
+        result = {
+            metric: {
+                'latest': value,
+                'daily_min': extrema[f'{metric}__min'],
+                'daily_max': extrema[f'{metric}__max'],
+            }
+            for metric, value in last.items()
         }
+        for metric in WeatherData.weather_trends:
+            trend = list(readings.order_by('time_stamp').values_list('time_stamp', metric))
+            result[metric]['daily_trend'] = trend if len(trend) <= 250 else UnitConversion.downsample_data(trend, 20)
+        return result
 
-        return context
+    @staticmethod
+    def get_date_range() -> dict:
+        return date_range(WeatherDataModel)

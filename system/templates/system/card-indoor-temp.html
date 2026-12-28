@@ -11,7 +11,7 @@
         <div class="overlay"></div>
         <div class="row">
             <div class="col-4 col-xxl-3 p-1">
-                <div class="dashboard-card-titles">NOW</div>
+                <div class="dashboard-card-titles">{% if maximum %}LAST{% else %}NOW{% endif %}</div>
                 <div id="indoor-temp-now" class="dashboard-card-value">0.0</div>
                 <div class="dashboard-card-titles">FEELS LIKE</div>
                 <div id="indoor-temp-now-feels-like" class="dashboard-card-value">0.0</div>

@@ -24,7 +24,10 @@
 
 'use strict';
 
+import {reading, updateCharts} from './measurements.js';
+
 import {setup} from './controls.js';
+import {setupHistory} from './history.js';
 
 /**
  * @param {Object} weatherCharts The charts to make.
@@ -105,61 +108,6 @@ const windDegrees = [
 ];
 
 /**
- * Update the graphs.
- *
- * @param {String} chartName The chart to update.
- * @param {Object} updateData The data to update the charts with.
- */
-const updateGraphs = (chartName, updateData) => {
-    weatherCharts[chartName].chartObj.data.labels = updateData.labels;
-    weatherCharts[chartName].chartObj.data.datasets[0].data = updateData.values;
-    weatherCharts[chartName].chartObj.update();
-};
-
-/**
- * Format the timestamps given in the trend data into readable times.
- *
- *  @param {Object} data The data to update the charts with.
- *  @return {Promise} The data processed.
- */
-const formatDate = (data) => {
-    const labelDates = [];
-    return new Promise((resolve, reject) => {
-        data.labels.forEach((label) =>{
-            const dateObj = new Date(label * 1000);
-            const hours = dateObj.getHours();
-            const minutes = '0' + dateObj.getMinutes();
-            const strftimetime = hours + ':' + minutes.substr(-2); // Will display time in 10:30 format.
-            labelDates.push(strftimetime);
-        });
-        resolve({'labels': labelDates, 'values': data.values});
-    });
-};
-
-/**
- * Format the trend data ready for the charts.
- *
- * @param {Object} data The data to update the charts with.
- * @param {Boolean} invert True if data values should be inverted.
- * @return {Promise} The data processed.
- */
-const formatTrend = (data, invert) => {
-    const labels = [];
-    const values = [];
-    return new Promise((resolve, reject) => {
-        data.forEach((datapair) =>{
-            labels.push(datapair[0]);
-            if (invert === true) {
-                values.push(datapair[1] * -1);
-            } else {
-                values.push(datapair[1]);
-            }
-        });
-        resolve({'labels': labels, 'values': values});
-    });
-};
-
-/**
  * Update the dashboard
  *
  * @param {Object} data The raw data to use to update dashboard.
@@ -229,69 +177,43 @@ const updateDashboard = (data) => {
     const windDayMax = document.getElementById('wind-day-max');
     const windGust = document.getElementById('wind-gust');
 
-    // Handle some potential null conditions.
-    const indoorTempNowVal = data.indoor_temp.latest ? data.indoor_temp.latest : 0;
-    const indoorTempNowFeelsLikeVal = data.indoor_feels_temp.latest? data.indoor_feels_temp.latest : 0;
+    const hasData = data.indoor_temp.daily_trend.length > 0;
+    const extrema = (value, places) => hasData ? reading(value, places) : '—';
 
-    const outdoorTempNowVal = data.outdoor_temp.latest ? data.outdoor_temp.latest : 0;
-    const outdoorTempNowFeelsLikeVal = data.outdoor_feels_temp.latest ? data.outdoor_feels_temp.latest : 0;
+    indoorTempNow.textContent = reading(data.indoor_temp.latest);
+    indoorTempNowFeelsLike.textContent = reading(data.indoor_feels_temp.latest);
+    indoorTempDayMin.textContent = extrema(data.indoor_temp.daily_min);
+    indoorTempDayMax.textContent = extrema(data.indoor_temp.daily_max);
 
-    const indoorHumidityNowVal = data.indoor_humidity.latest ? data.indoor_humidity.latest : 0;
-    const outdoorHumidityNowVal = data.outdoor_humidity.latest ? data.outdoor_humidity.latest : 0;
+    outdoorTempNow.textContent = reading(data.outdoor_temp.latest);
+    outdoorTempNowFeelsLike.textContent = reading(data.outdoor_feels_temp.latest);
+    outdoorTempDayMin.textContent = extrema(data.outdoor_temp.daily_min);
+    outdoorTempDayMax.textContent = extrema(data.outdoor_temp.daily_max);
 
-    // Calculations.
-    const nowDate = new Date();
-    const nowHours = nowDate.getHours() + 1;
-    const rainRateVal = data.daily_rain.latest / nowHours;
+    indoorHumidityNow.textContent = reading(data.indoor_humidity.latest, 0);
+    indoorHumidityDayMin.textContent = extrema(data.indoor_humidity.daily_min, 0);
+    indoorHumidityDayMax.textContent = extrema(data.indoor_humidity.daily_max, 0);
+    outdoorHumidityNow.textContent = reading(data.outdoor_humidity.latest, 0);
+    outdoorHumidityDayMin.textContent = extrema(data.outdoor_humidity.daily_min, 0);
+    outdoorHumidityDayMax.textContent = extrema(data.outdoor_humidity.daily_max, 0);
 
-    const winDirVal = Number.parseInt((data.wind_direction.latest/45)+.5);
-    const windDirStr = windDegrees[winDirVal] ? windDegrees[winDirVal] : 'N';
+    rainDay.textContent = reading(data.daily_rain.latest);
+    rainRate.textContent = reading(data.rain.latest);
+    rainWeek.textContent = reading(data.weekly_rain.latest);
+    rainMonth.textContent = reading(data.monthly_rain.latest);
 
-    // Set the values.
-    indoorTempNow.innerHTML = Number.parseFloat(indoorTempNowVal).toFixed(1);
-    indoorTempNowFeelsLike.innerHTML = Number.parseFloat(indoorTempNowFeelsLikeVal).toFixed(1);
-    indoorTempDayMin.innerHTML = Number.parseFloat(data.indoor_temp.daily_min).toFixed(1);
-    indoorTempDayMax.innerHTML = Number.parseFloat(data.indoor_temp.daily_max).toFixed(1);
+    pressureNow.textContent = reading(data.pressure.latest, 2);
+    pressureDayMin.textContent = extrema(data.pressure.daily_min, 2);
+    pressureDayMax.textContent = extrema(data.pressure.daily_max, 2);
 
-    outdoorTempNow.innerHTML = Number.parseFloat(outdoorTempNowVal).toFixed(1);
-    outdoorTempNowFeelsLike.innerHTML = Number.parseFloat(outdoorTempNowFeelsLikeVal).toFixed(1);
-    outdoorTempDayMin.innerHTML = Number.parseFloat(data.outdoor_temp.daily_min).toFixed(1);
-    outdoorTempDayMax.innerHTML = Number.parseFloat(data.outdoor_temp.daily_max).toFixed(1);
+    windNow.textContent = reading(data.wind_speed.latest);
+    const degrees = data.wind_direction.latest;
+    windDir.textContent = Number.isFinite(degrees) ? windDegrees[Math.round(degrees / 45) % 8] : '—';
+    windDayMin.textContent = extrema(data.wind_speed.daily_min);
+    windDayMax.textContent = extrema(data.wind_speed.daily_max);
+    windGust.textContent = reading(data.wind_gust.latest);
 
-    indoorHumidityNow.innerHTML = Number.parseInt(indoorHumidityNowVal);
-    indoorHumidityDayMin.innerHTML = Number.parseInt(data.indoor_humidity.daily_min);
-    indoorHumidityDayMax.innerHTML = Number.parseInt(data.indoor_humidity.daily_max);
-
-    outdoorHumidityNow.innerHTML = Number.parseInt(outdoorHumidityNowVal);
-    outdoorHumidityDayMin.innerHTML = Number.parseInt(data.outdoor_humidity.daily_min);
-    outdoorHumidityDayMax.innerHTML = Number.parseInt(data.outdoor_humidity.daily_max);
-
-    rainDay.innerHTML = Number.parseFloat(data.daily_rain.latest).toFixed(1);
-    rainRate.innerHTML = Number.parseFloat(rainRateVal).toFixed(1);
-    rainWeek.innerHTML = Number.parseFloat(data.weekly_rain.latest).toFixed(1);
-    rainMonth.innerHTML = Number.parseFloat(data.monthly_rain.latest).toFixed(1);
-
-    pressureNow.innerHTML = Number.parseFloat(data.pressure.latest).toFixed(2);
-    pressureDayMin.innerHTML = Number.parseFloat(data.pressure.daily_min).toFixed(2);
-    pressureDayMax.innerHTML = Number.parseFloat(data.pressure.daily_max).toFixed(2);
-
-    windNow.innerHTML = Number.parseFloat(data.wind_speed.latest).toFixed(1);
-    windDir.innerHTML = windDirStr;
-    windDayMin.innerHTML = Number.parseFloat(data.wind_speed.daily_min).toFixed(1);
-    windDayMax.innerHTML = Number.parseFloat(data.wind_speed.daily_max).toFixed(1);
-    windGust.innerHTML = Number.parseFloat(data.wind_gust.latest).toFixed(1);
-
-    // Update the charts.
-    for (const chartName in weatherCharts) {
-        if ({}.hasOwnProperty.call(weatherCharts, chartName)) {
-            const trendName = weatherCharts[chartName].dataLabel;
-            formatTrend(data[trendName].daily_trend, weatherCharts[chartName].invert)
-                .then(formatDate)
-                .then((trendData) => {
-                    updateGraphs(chartName, trendData);
-                });
-        }
-    }
+    updateCharts(weatherCharts, data);
 
     // Remove the blur effect etc.
     indoorTempSpinner.style.display = 'none';
@@ -350,6 +272,9 @@ const getData = () => {
  *
  */
 export const init = (chart) => {
+    if (document.getElementById('history-date')?.disabled) {
+        return;
+    }
     Chart = chart;
 
     // Setup the initial charts.
@@ -361,6 +286,11 @@ export const init = (chart) => {
                 chartConfigObj.config
             );
         }
+    }
+
+    if (document.getElementById('history-date')) {
+        setupHistory('weather', updateDashboard);
+        return;
     }
 
     // Setup auto retrieving of data.

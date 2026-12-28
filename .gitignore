@@ -26,7 +26,8 @@ share/python-wheels/
 .installed.cfg
 *.egg
 MANIFEST
-/package-lock.json
+/frontend-dist/
+/_smoke_test/
 /node_modules/
 /static
 

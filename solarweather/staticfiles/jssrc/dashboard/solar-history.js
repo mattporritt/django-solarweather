@@ -24,6 +24,10 @@
 
 'use strict';
 
+import {updateCharts} from './measurements.js';
+
+import {setupHistory} from './history.js';
+
 /**
  * @param {Object} weatherCharts The charts to make.
  */
@@ -120,62 +124,6 @@ class SolarChartConfig {
 let Chart;
 
 /**
- * Update the graphs.
- *
- * @param {String} chartName The chart to update.
- * @param {Object} updateData The data to update the charts with.
- */
-const updateGraphs = (chartName, updateData) => {
-    solarCharts[chartName].chartObj.data.labels = updateData.labels;
-    solarCharts[chartName].chartObj.data.datasets[0].data = updateData.values;
-    solarCharts[chartName].chartObj.update();
-};
-
-/**
- * Format the timestamps given in the trend data into readable times.
- *
- *  @param {Object} data The data to update the charts with.
- *  @return {Promise} The data processed.
- */
-const formatDate = (data) => {
-    const labelDates = [];
-    return new Promise((resolve, reject) => {
-        data.labels.forEach((label) =>{
-            const dateObj = new Date(label * 1000);
-            const hours = dateObj.getHours();
-            const minutes = '0' + dateObj.getMinutes();
-            const strftimetime = hours + ':' + minutes.substr(-2); // Will display time in 10:30 format.
-            labelDates.push(strftimetime);
-        });
-        resolve({'labels': labelDates, 'values': data.values});
-    });
-};
-
-/**
- * Format the trend data ready for the charts.
- *
- * @param {Object} data The data to update the charts with.
- * @param {Boolean} invert True if data values should be inverted.
- * @return {Promise} The data processed.
- */
-const formatTrend = (data, invert) => {
-    const labels = [];
-    const values = [];
-
-    return new Promise((resolve, reject) => {
-        data.forEach((datapair) =>{
-            labels.push(datapair[0]);
-            if (invert === true) {
-                values.push(datapair[1] * -1);
-            } else {
-                values.push(datapair[1]);
-            }
-        });
-        resolve({'labels': labels, 'values': values});
-    });
-};
-
-/**
  * Update the dashboard
  *
  * @param {Object} data The raw data to use to update dashboard.
@@ -260,17 +208,7 @@ const updateDashboard = (data) => {
 
     solarGenerationTotal.innerHTML = generatedDayValFloat.toFixed(3);
 
-    // Update the charts.
-    for (const chartName in solarCharts) {
-        if ({}.hasOwnProperty.call(solarCharts, chartName)) {
-            const trendName = solarCharts[chartName].dataLabel;
-            formatTrend(data[trendName].daily_trend, solarCharts[chartName].invert)
-                .then(formatDate)
-                .then((trendData) => {
-                    updateGraphs(chartName, trendData);
-                });
-        }
-    }
+    updateCharts(solarCharts, data);
 
     // Remove the blur effect etc.
     peakUsageSpinner.style.display = 'none';
@@ -299,36 +237,15 @@ const updateDashboard = (data) => {
 };
 
 /**
- * Get raw dashboard data.
- *
- * @method getData
- * @param {int} timestamp The timestamp to get the data for.
- */
-const getData = (timestamp) => {
-    const urlString = '/dataajax/?dashboard=solar&history=1&timestamp=' + timestamp;
-    fetch(urlString)
-        .then((response) => response.json())
-        .then((data) => updateDashboard(data));
-};
-
-/**
- * Process the date change event.
- *
- * @method dateChange
- * @param {event} event The date change event.
- */
-const dateChange = (event) => {
-    const timestamp = (event.target.valueAsNumber) / 1000;
-    getData(timestamp);
-};
-
-/**
  * Script entry point.
  *
  * @method init
  * @param {Object} chart The chart object.
  */
 export const init = (chart) => {
+    if (document.getElementById('history-date').disabled) {
+        return;
+    }
     Chart = chart;
 
     // Set up the initial charts.
@@ -343,12 +260,5 @@ export const init = (chart) => {
         }
     }
 
-    // Set up the event listener.
-    const dateSelector = document.getElementById('history-date');
-    dateSelector.addEventListener('change', dateChange);
-
-    // Initial set kick off.
-    const timestamp = (dateSelector.valueAsNumber) / 1000;
-    getData(timestamp);
+    setupHistory('solar', updateDashboard);
 };
-

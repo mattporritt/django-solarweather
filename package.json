@@ -1,20 +1,20 @@
 {
-  "name": "SolarWeather",
+  "name": "solarweather",
   "private": true,
-  "description": "SolarWeather Development Dependencies",
-  "devDependencies": {
-    "eslint-config-google": "^0.14.0",
-    "grunt": "^1.3.0",
-    "grunt-contrib-compress": "^2.0.0",
-    "grunt-contrib-cssmin": "^3.0.0",
-    "grunt-eslint": "^23.0.0",
-    "grunt-sass": "^3.1.0",
-    "grunt-shell": "^3.0.1",
-    "load-grunt-tasks": "^5.1.0",
-    "node-sass": "^5.0.0",
-    "terser": "^5.5.1"
+  "type": "module",
+  "description": "SolarWeather dashboard build",
+  "scripts": {
+    "build": "npm run build:css && npm run build:charts && npm run build:dashboards",
+    "build:css": "sass --quiet --style=compressed --no-source-map solarweather/staticfiles/scss/main.scss frontend-dist/css/main.min.css",
+    "build:charts": "esbuild node_modules/chart.js/dist/chart.esm.js --format=esm --bundle --minify --legal-comments=inline --outfile=frontend-dist/js/chart.js/dist/chart.esm.js",
+    "build:dashboards": "esbuild solarweather/staticfiles/jssrc/dashboard/dashboard.js solarweather/staticfiles/jssrc/dashboard/solar-dashboard.js solarweather/staticfiles/jssrc/dashboard/solar-history.js --format=esm --bundle --minify --outdir=frontend-dist/js/dashboard"
   },
-  "dependencies": {
-    "chart.js": "^3.5.0"
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "chart.js": "3.9.1",
+    "esbuild": "^0.27.0",
+    "sass": "^1.89.0"
   }
 }

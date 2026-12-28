@@ -1,0 +1,71 @@
+# Local development
+
+Use Python 3.13, Node.js 22 with npm, and PostgreSQL 17 to match [CI](../.github/workflows/ci.yml). PostgreSQL is required for the partition migrations. Keep generated smoke data under `_smoke_test/` in the repository root. The steps below use a local database and work independently of Docker.
+
+## Set up a fresh checkout
+
+Run these commands from the repository root. If using an existing local PostgreSQL installation, choose an unused role and database name. Run the first two commands as a local PostgreSQL administrator. Use the password prompt to set a **development-only** password. Django's test runner needs permission to create a separate database.
+
+```sh
+createuser --createdb --pwprompt solarweather_dev
+createdb --owner=solarweather_dev solarweather_dev
+python3.13 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements-dev.txt
+python -m pip check
+npm ci --ignore-scripts
+```
+
+Export the configuration in each new shell. These commands assume Bash or Zsh. The password prompt hides input and avoids placing it in shell history.
+
+```sh
+export DJANGO_SECRET_KEY="$(python -c 'from django.core.management.utils import get_random_secret_key; print(get_random_secret_key())')"
+export POSTGRES_DB=solarweather_dev POSTGRES_USER=solarweather_dev
+export POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432
+read -rs POSTGRES_PASSWORD
+export POSTGRES_PASSWORD
+export TIME_ZONE=Australia/Melbourne
+```
+
+Use a stable private secret for a persistent installation. Django reads environment variables directly. Compose uses [the example environment](../.env.example) as a starting point. A legacy `solarweather/settings_local.py` still overrides environment settings if present, so review it before running migrations.
+
+| Setting | Local default or purpose |
+| --- | --- |
+| `DJANGO_SECRET_KEY` | Required, including for management commands |
+| `DJANGO_DEBUG` | Disabled. Use `true` only during local development. |
+| `DJANGO_ALLOWED_HOSTS` | Comma-separated hosts, defaults to `localhost,127.0.0.1,[::1]` |
+| `TIME_ZONE` | Australia/Melbourne, also assumed by the existing fixtures |
+| `POSTGRES_DB`, `POSTGRES_USER` | Both default to `solarweather` |
+| `POSTGRES_PASSWORD`, `POSTGRES_HOST`, `POSTGRES_PORT` | Empty password, loopback and port 5432 by default |
+| `CACHE_DIR` | Writable application cache directory, defaults to `.cache` in the project root |
+| `SOLAR_API` | Optional Fronius host without a URL scheme. Leave blank for local fixture tests. |
+
+## Build and verify
+
+```sh
+npm run build
+python manage.py collectstatic --noinput
+node solarweather/staticfiles/test-bundles.mjs
+python manage.py check
+python manage.py migrate --noinput
+python manage.py makemigrations --check --dry-run
+python manage.py test --noinput
+python -m unittest discover -s tools
+```
+
+Run tests against a dedicated development instance. The standard `manage.py test` command uses `solarweather.test_settings` with an in-memory cache and a placeholder inverter host. Avoid overriding `DJANGO_SETTINGS_MODULE` during tests. Django creates and drops the separate test database. The suite requests the four dashboard pages and follows their CSS and JavaScript URLs through WhiteNoise. The Node check imports the actual hashed modules and registers the chart components.
+
+Use the current `django-postgres-extra` 2.x pin with Django 5.2. Version 3.0.1 automatically changes partitioned model primary keys, triggering `fields.E100` on both existing ID fields. Check migrations and fixture loading before changing that pin.
+
+## Run locally
+
+To inspect history on an **empty, disposable** development database, load the two fixtures once. They contain historical readings and do not provide a live feed.
+
+```sh
+python manage.py loaddata weatherdata solardata
+gunicorn --bind 127.0.0.1:8000 solarweather.wsgi:application
+```
+
+Visit [weather history](http://127.0.0.1:8000/history/) and [solar history](http://127.0.0.1:8000/solar/history/). The [health endpoint](http://127.0.0.1:8000/healthz/) checks database connectivity without contacting devices. Django logs to standard output.
+
+For template or Python changes use `python manage.py runserver --nostatic` to reload code while WhiteNoise serves collected files. After editing `solarweather/staticfiles/jssrc/` or `solarweather/staticfiles/scss/`, rerun the first three build commands and restart the server. Dart Sass and esbuild generate `frontend-dist/`. WhiteNoise processes those bundles and selected images, fonts and Bootstrap files into `static/`. Keep both directories out of version control. Older generated dashboard files under `assets/` are excluded from the build.

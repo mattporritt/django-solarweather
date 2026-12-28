@@ -3,7 +3,7 @@
 		<span class="input-group-text" id="history-date-icon">
 			<i class="fa fa-calendar"></i>&nbsp;
 		</span>
-		<input type="date" id="history-date" name="history-date" class="form-control"
-		   value="{{value}}" min="{{minimum}}" max="{{maximum}}">
+		<input type="date" id="history-date" name="history-date" aria-label="History date" class="form-control"
+		   {% if not maximum %}disabled{% endif %} value="{{value}}" min="{{minimum}}" max="{{maximum}}">
 	</div>
 </div>

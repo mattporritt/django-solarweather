@@ -40,8 +40,10 @@ Including another URLconf
 """
 
 from django.urls import include, path, re_path
+from solarweather.views import health
 
 urlpatterns = [
+    path('healthz/', health, name='health'),
     re_path(r'^weatherstation\/.*', include('weather.urls')),
     path('', include('system.urls')),
 ]
