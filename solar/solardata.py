@@ -27,9 +27,10 @@ from itertools import pairwise
 from uuid import uuid4
 from django.utils.timezone import get_default_timezone
 from django.db.models import Max
+from system.freshness import observation_status
 from system.conversion import UnitConversion
 from system.history import date_range
-from system.observations import period_cache_key, readings, solar_period_start, solar_totals_version_key
+from system.observations import adapter_path, period_cache_key, readings, solar_period_start, solar_totals_version_key
 from django.core.cache import cache
 
 import logging
@@ -237,9 +238,11 @@ class SolarData:
         # Split out timestamp to date components.
         date_object = SolarData.get_date_obj(timestamp)
 
-        latest = readings('solar').order_by('-time_stamp', '-id').values(*SolarData.solar_metrics).first() or {}
+        latest = readings('solar').order_by('-time_stamp', '-id').values('time_stamp', *SolarData.solar_metrics).first() or {}
         energy = {period: SolarData.get_period_energy(period, date_object) for period in ('day', 'week', 'month')}
         result_data = {'energy_balance': {'day': energy['day']['surplus']}}
+
+        result_data['observation'] = observation_status(latest.get('time_stamp'))
 
         for metric in SolarData.solar_metrics:
             result_data[metric] = {}
@@ -263,7 +266,12 @@ class SolarData:
                     result_data[metric]['daily_trend'] = UnitConversion.downsample_data(trend_list, 100)
 
         # Get some solar related data from the weather station.
-        light = readings('weather').order_by('-time_stamp', '-id').values('solar_radiation', 'uv_index').first() or {}
+        light = {}
+        if adapter_path('weather'):
+            light = readings('weather').order_by('-time_stamp', '-id').values(
+                'time_stamp', 'solar_radiation', 'uv_index',
+            ).first() or {}
+        result_data['weather_observation'] = observation_status(light.get('time_stamp'))
         for metric in ('solar_radiation', 'uv_index'):
             result_data[metric] = {'latest': light.get(metric)}
 

@@ -15,18 +15,38 @@ curl -fsS http://127.0.0.1:8000/healthz/
 
 The setup script requires OpenSSL and creates a private `.env` with three random secrets. It refuses to overwrite an existing file. Alternatively copy [the template](../.env.example), set permissions to 0600 and provide three distinct random secrets. Keep an encrypted copy with your backups. Anyone with Docker administrator access can read container environment values.
 
-Open [the weather dashboard](http://127.0.0.1:8000/) or [the solar dashboard](http://127.0.0.1:8000/solar/). The default stack starts with an empty database. It needs no device, cloud service or MQTT broker. A healthy response confirms that the application can query PostgreSQL. It does not imply that any observations have arrived.
+Open [the weather dashboard](http://127.0.0.1:8000/). The default stack enables weather and starts with an empty database. The health endpoint confirms PostgreSQL connectivity. The dashboard shows a waiting message until the first observation arrives.
+
+## Choose an installation mode
+
+Set these values in the private `.env` or export them for local Django. An explicitly blank adapter disables its source even if other settings still exist. Replace `inverter.example` with the host of your Fronius inverter. Run `python manage.py check` to validate the enabled adapters. Compose checks them before migrating and starting the web service.
+
+| Mode | `WEATHER_ADAPTER` | `SOLAR_ADAPTER` | `SOLAR_API` | Compose startup |
+| --- | --- | --- | --- | --- |
+| Weather only | `weather.adapters.LegacyWeatherAdapter` | Empty | Empty | `docker compose up -d --build --wait` |
+| Solar only | Empty | `solar.adapters.FroniusAdapter` | `inverter.example` | `docker compose --profile solar up -d --build --wait` |
+| Combined | `weather.adapters.LegacyWeatherAdapter` | `solar.adapters.FroniusAdapter` | `inverter.example` | `docker compose --profile solar up -d --build --wait` |
+
+When you disable solar on an existing Compose installation, run `docker compose --profile solar stop scheduler` before restarting with the new settings. For an installation with both adapters blank, `/` shows setup instructions. When weather is enabled, `/` shows weather. Otherwise it shows solar if enabled.
+
+Disabled pages and disabled legacy weather uploads return HTTP 404. A valid `/dataajax/` request for a disabled dashboard returns HTTP 404 with `{"error":"Dashboard disabled"}`. Omit `dashboard` to use the same selection as `/`. If supplied, use `dashboard=weather` or `dashboard=solar`, and use `history=0` (live) or `history=1` (dated). Supply a `date=YYYY-MM-DD` in the site timezone or a signed 32-bit integer `timestamp` in epoch seconds. An omitted or zero timestamp uses the current time. Invalid, repeated or conflicting parameters return HTTP 400.
+
+Live dashboards show each source's last observation time in the site's timezone. Observations at least five minutes old are marked stale. A source that resumes reporting clears the stale marker on the next dashboard refresh after a fresh observation is stored. The live JSON includes `observation` with a Unix-seconds `timestamp` or null, and a boolean `stale`. The live solar response also includes `weather_observation` for its optional light readings. Missing readings display as an em dash, and a measured zero displays as zero. The live solar dashboard hides the light card when weather is disabled. Solar adapters that declare only generation do not show the grid or household usage sections. Date selectors use the stored range for their own source and are disabled while that source has no readings.
 
 ### Check a disposable installation with example data
 
 Use a fresh checkout with the default Compose file for this example. Only load fixtures into an empty, disposable project. They have fixed IDs and historical timestamps. For example, use another Compose project and host port to keep trial data separate from a real installation.
 
 ```sh
-WEB_PORT=18000 docker compose -p solarweather-demo up -d --build --wait
+SOLAR_API=inverter.invalid WEB_PORT=18000 docker compose -p solarweather-demo up -d --build --wait
 docker compose -p solarweather-demo exec web python manage.py loaddata weatherdata solardata
 ```
 
 Use [weather history](http://127.0.0.1:18000/history/) for 17 June 2021 and [solar history](http://127.0.0.1:18000/solar/history/) for 17 September 2021. Remove the demo containers with `docker compose -p solarweather-demo down`. The demo volumes remain for future runs.
+
+Use the [browser smoke check](development.md#browser-and-benchmark-smoke-checks) to repeat the mode matrix and the simulated outage and recovery through the same scheduler.
+
+The mode change adds no database migration. For rollback, restore the previous application revision and source environment and recreate the affected services using the same volumes.
 
 ## Services and limits
 
@@ -45,7 +65,7 @@ Web and database services each default to one CPU and 512 MiB, with two web work
 
 ## Optional Fronius polling
 
-Only enable this for the legacy Fronius API. Set `SOLAR_API` to a reachable hostname or address, optionally followed by a port, without an HTTP scheme or path. Stop any earlier cron collector before starting this one.
+Use the solar profile for a pull adapter. For the legacy Fronius API, set `SOLAR_API` to a reachable hostname, IPv4 address or bracketed IPv6 address, optionally followed by a port. Use the address alone, such as `[2001:db8::1]:8080`. Stop any earlier cron collector before starting this one.
 
 ```sh
 docker compose --profile solar up -d --build --wait
@@ -53,7 +73,7 @@ docker compose --profile solar logs --tail 30 scheduler
 docker compose --profile solar stop scheduler
 ```
 
-The scheduler runs one `queryinverter` command at a time and terminates a slow command after `POLL_SECONDS` (default 20). Run a single scheduler per installation. Re-enable it explicitly after stopping it or restarting the Docker daemon. Station uploads need no polling process. The profile defaults to the Fronius adapter. See the [device adapter guide](device-adapters.md) for source settings, replay and migration guidance.
+The scheduler runs one `queryinverter` command at a time and terminates a slow command after `POLL_SECONDS` (default 20). Run a single scheduler per installation. Re-enable it explicitly after stopping it or restarting the Docker daemon. Station uploads need no polling process. A disabled solar adapter causes the scheduler to exit before starting a poll. See the [device adapter guide](device-adapters.md) for source settings, replay and migration guidance.
 
 ## Maintenance and recovery
 

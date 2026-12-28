@@ -5,20 +5,24 @@
       </div>
     </div>
     <div class="card-header pb-0 blur">
-        Peak Daily Usage kW
+        Peak Daily {% if has_usage %}Usage{% else %}Power{% endif %} kW
     </div>
     <div class="card-body blur solar-card-body">
         <div class="overlay"></div>
+        {% if has_usage %}
         <div id="peak-usage-now" class="dashboard-card-value-solar">8.888</div>
+        {% endif %}
         <div class="row">
             <div class="col-6">
                 <div class="dashboard-card-titles">PEAK SOLAR</div>
                 <div id="peak-usage-from-solar" class="dashboard-card-value-solar">8.888</div>
             </div>
+            {% if has_grid %}
             <div class="col-6">
                 <div class="dashboard-card-titles">PEAK GRID</div>
                 <div id="peak-usage-from-grid" class="dashboard-card-value-solar">8.888</div>
             </div>
+            {% endif %}
         </div>
     </div>
 </div>

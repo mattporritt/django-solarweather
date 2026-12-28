@@ -60,6 +60,14 @@ class EmptyHistoryTest(TestCase):
                 self.assertContains(response, 'Waiting for the first reading.')
                 self.assertContains(response, 'disabled')
 
+    def test_empty_live_json(self):
+        for domain, metric in (('weather', 'outdoor_temp'), ('solar', 'inverter_ac_power')):
+            with self.subTest(domain=domain):
+                data = self.client.get('/dataajax/', {'dashboard': domain}).json()
+                self.assertEqual(data['observation'], {'timestamp': None, 'stale': False})
+                self.assertIsNone(data[metric]['latest'])
+                self.assertEqual(data[metric]['daily_trend'], [])
+
 
 class HistoryTest(TestCase):
     fixtures = ['weatherdata.json', 'solardata.json']
@@ -87,6 +95,10 @@ class HistoryTest(TestCase):
         self.assertEqual(self.client.get('/dataajax/', {'history': '1', 'date': '2021-06-18'}).json(), {})
 
     def test_invalid_query(self):
-        for params in ({'date': '2021-02-29'}, {'timestamp': 'NaN'}, {'dashboard': 'other'}, {'history': '2'}):
+        for params in (
+            {'date': '2021-02-29'}, {'date': '2021-2-03'}, {'timestamp': 'NaN'},
+            {'timestamp': '2147483648'}, {'dashboard': 'other'}, {'history': '2'},
+            {'date': '2021-06-17', 'timestamp': '1623906568'}, {'dashboard': ['weather', 'solar']},
+        ):
             with self.subTest(params=params):
                 self.assertEqual(self.client.get('/dataajax/', params).status_code, 400)

@@ -23,6 +23,7 @@
 # ==============================================================================
 
 from django.db.models import Max, Min
+from system.freshness import observation_status
 from system.conversion import UnitConversion
 from system.history import date_range
 from system.observations import period_cache_key, readings
@@ -381,7 +382,7 @@ class WeatherData:
         }
 
         observations = readings('weather')
-        latest = observations.order_by('-time_stamp', '-id').values(*WeatherData.weather_metrics).first() or {}
+        latest = observations.order_by('-time_stamp', '-id').values('time_stamp', *WeatherData.weather_metrics).first() or {}
         midnight = date_object.replace(hour=0, minute=0, second=0, microsecond=0, fold=0)
         year = observations.filter(
             time_year=midnight.year, time_stamp__gte=midnight.replace(month=1, day=1).timestamp(),
@@ -398,6 +399,8 @@ class WeatherData:
             for label, rows in (('daily', day), ('monthly', month), ('yearly', year))
         }
         result_data = {}
+
+        result_data['observation'] = observation_status(latest.get('time_stamp'))
 
         for metric in WeatherData.weather_metrics:
             result_data[metric] = {}

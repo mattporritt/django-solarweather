@@ -1,0 +1,48 @@
+{% load static %}
+<nav class="navbar navbar-expand-lg sw-nav">
+    <div class="container-fluid">
+        <div class="navbar-brand">
+            <button class="btn nav-link dropdown-toggle" id="navbarDropdown" type="button"
+                    data-bs-toggle="dropdown" aria-expanded="false" aria-label="Dashboards">
+                <img class="header-logo" src="{% static 'images/weather.png' %}" alt="">
+                <span class="ms-2 d-none d-md-inline">SolarWeather</span>
+            </button>
+            <ul class="dropdown-menu dropdown-menu-dark" aria-labelledby="navbarDropdown">
+                {% if weather_enabled %}
+                    <li><h6 class="dropdown-header">Weather</h6></li>
+                    <li><a class="dropdown-item{% if dashboard == 'weather' and not history %} active{% endif %}" href="/">Overview</a></li>
+                    <li><a class="dropdown-item{% if dashboard == 'weather' and history %} active{% endif %}" href="/history/">History</a></li>
+                {% endif %}
+                {% if weather_enabled and solar_enabled %}<li><hr class="dropdown-divider"></li>{% endif %}
+                {% if solar_enabled %}
+                    <li><h6 class="dropdown-header">Solar</h6></li>
+                    <li><a class="dropdown-item{% if dashboard == 'solar' and not history %} active{% endif %}" href="/solar/">Overview</a></li>
+                    <li><a class="dropdown-item{% if dashboard == 'solar' and history %} active{% endif %}" href="/solar/history/">History</a></li>
+                {% endif %}
+            </ul>
+        </div>
+        <ul class="navbar-nav sw-nav-center">
+            {% if weather_enabled %}
+                <li class="nav-item">
+                    <a class="nav-link{% if dashboard == 'weather' %} active{% endif %}" href="/" aria-label="Weather">
+                        <i class="fa fa-temperature-low me-3 me-md-0"></i>&nbsp;
+                        <span class="d-none d-md-inline">Weather</span>
+                    </a>
+                </li>
+            {% endif %}
+            {% if solar_enabled %}
+                <li class="nav-item">
+                    <a class="nav-link{% if dashboard == 'solar' %} active{% endif %}" href="/solar/" aria-label="Solar">
+                        <span class="ms-2 d-none d-md-inline">Solar</span>
+                        &nbsp;<i class="fas fa-sun"></i>
+                    </a>
+                </li>
+            {% endif %}
+        </ul>
+        {% if history %}
+            {% include "system/date-controls.html" %}
+        {% else %}
+            {% include "system/refresh-controls.html" %}
+        {% endif %}
+    </div>
+</nav>

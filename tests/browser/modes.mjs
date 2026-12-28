@@ -1,0 +1,251 @@
+import assert from 'node:assert/strict';
+import {execFile, spawn} from 'node:child_process';
+import {once} from 'node:events';
+import {access, mkdir, mkdtemp, open, readFile, rm} from 'node:fs/promises';
+import {createServer} from 'node:http';
+import {join, relative, resolve} from 'node:path';
+import {setTimeout as delay} from 'node:timers/promises';
+import {promisify} from 'node:util';
+
+import {chromium} from 'playwright';
+
+const run = promisify(execFile);
+const python = process.env.PYTHON ?? 'python';
+const weatherAdapter = 'weather.adapters.LegacyWeatherAdapter';
+const solarAdapter = 'solar.adapters.FroniusAdapter';
+
+const hasLocalSettings = await access('solarweather/settings_local.py').then(
+    () => true, error => {
+        if (error.code === 'ENOENT') return false;
+        throw error;
+    },
+);
+assert.ok(!hasLocalSettings, 'Use a checkout without settings_local.py for the disposable browser test.');
+
+await mkdir('_smoke_test', {recursive: true});
+const work = await mkdtemp(resolve('_smoke_test/modes-'));
+const pgData = join(work, 'pg');
+assert.ok(Buffer.byteLength(join(pgData, '.s.PGSQL.5432')) < 104, 'Use a shorter checkout path.');
+console.log('Browser test logs:', work);
+
+// Chrome appends a singleton socket path that can exceed Linux's socket path limit.
+// Use a short spelling of the same workspace directory for its temporary files.
+process.env.TMPDIR = process.platform === 'linux' ? join('/proc/self/cwd', relative(process.cwd(), work)) : work;
+
+const env = {
+    ...process.env,
+    DJANGO_SETTINGS_MODULE: 'solarweather.settings',
+    DJANGO_SECRET_KEY: 'browser-smoke-only',
+    DJANGO_DEBUG: 'false',
+    DJANGO_ALLOWED_HOSTS: '127.0.0.1',
+    TIME_ZONE: 'Australia/Melbourne',
+    POSTGRES_HOST: pgData,
+    POSTGRES_PORT: '5432',
+    POSTGRES_DB: 'postgres',
+    POSTGRES_USER: 'browser',
+    POSTGRES_PASSWORD: '',
+    CACHE_DIR: join(work, 'cache'),
+    WEATHER_ADAPTER: weatherAdapter,
+    WEATHER_SOURCE_ID: 'legacy-weather',
+    SOLAR_ADAPTER: '',
+    SOLAR_SOURCE_ID: 'browser-inverter',
+    SOLAR_API: '',
+};
+for (const key of ['PGHOSTADDR', 'PGSERVICE', 'PGOPTIONS']) delete env[key];
+
+const manage = (...args) => run(python, ['manage.py', ...args], {env});
+const pg = (command, ...args) => run(command, ['-D', pgData, ...args], {env});
+
+async function until(description, condition) {
+    for (let attempt = 0; attempt < 80; attempt++) {
+        const result = await condition();
+        if (result) return result;
+        await delay(250);
+    }
+    assert.fail(description);
+}
+
+async function launch(label, args, settings) {
+    const log = join(work, label + '.log');
+    const output = await open(log, 'w');
+    try {
+        const child = spawn(python, args, {env: {...env, ...settings}, stdio: ['ignore', output.fd, output.fd]});
+        await once(child, 'spawn');
+        return {child, log};
+    } finally {
+        await output.close();
+    }
+}
+
+async function stop(process) {
+    if (!process) return;
+    const {child} = process;
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    const exited = once(child, 'exit');
+    child.kill();
+    await exited;
+}
+
+// Use the same loopback address before and after the outage, with no meter attached.
+async function startInverter(port, watts, ageSeconds = 0) {
+    const server = createServer((request, response) => {
+        const path = new URL(request.url, 'http://127.0.0.1').pathname;
+        if (path !== '/solar_api/v1/GetInverterRealtimeData.cgi') {
+            response.writeHead(404).end();
+            return;
+        }
+        const timestamp = new Date(Date.now() - ageSeconds * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+        response.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({
+            Head: {Timestamp: timestamp, Status: {Code: 0}},
+            Body: {Data: {PAC: {Unit: 'W', Value: watts}}},
+        }));
+    });
+    server.listen(port, '127.0.0.1');
+    await once(server, 'listening');
+    return server;
+}
+
+const closeServer = server => promisify(server.close.bind(server))();
+let clusterStarted = false;
+let browser;
+let web;
+let scheduler;
+let inverter;
+let base;
+
+async function startWeb(mode, settings = {}) {
+    await stop(web);
+    web = await launch(mode, ['-m', 'gunicorn', '--bind', '127.0.0.1:0', '--workers', '1',
+        '--no-control-socket', 'solarweather.wsgi:application'], settings);
+    base = await until(`Gunicorn did not bind. See ${web.log}.`, async () => {
+        assert.equal(web.child.exitCode, null, `Gunicorn exited. See ${web.log}.`);
+        const address = (await readFile(web.log, 'utf8')).match(/Listening at: (http:\/\/127\.0\.0\.1:\d+)/);
+        if (!address) return;
+        const response = await fetch(address[1] + '/healthz/').catch(() => null);
+        if (response?.ok) return address[1];
+    });
+}
+
+async function visit(label, check) {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(10_000);
+    const requests = [];
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('request', request => {
+        const url = new URL(request.url());
+        if (url.pathname === '/dataajax/') {
+            requests.push([url.searchParams.get('dashboard'), url.searchParams.get('history') ?? '0']);
+        }
+    });
+    const openPage = async path => assert.equal((await page.goto(base + path)).status(), 200, path);
+    const visibleText = (selector, pattern) => page.waitForFunction(
+        ([element, regex]) => new RegExp(regex).test(document.querySelector(element)?.textContent ?? ''),
+        [selector, pattern.source],
+    );
+
+    try {
+        await check(page, openPage, visibleText, requests);
+        assert.deepEqual(errors, []);
+        console.log('Browser mode passed:', label);
+    } finally {
+        await page.close();
+    }
+}
+
+async function waitForPower(watts) {
+    await until(`Scheduler did not store ${watts} W. See ${scheduler.log}.`, async () => {
+        assert.equal(scheduler.child.exitCode, null, 'The scheduler exited');
+        assert.equal(scheduler.child.signalCode, null, 'The scheduler was stopped');
+        const response = await fetch(base + '/dataajax/?dashboard=solar');
+        assert.equal(response.status, 200);
+        return (await response.json()).inverter_ac_power.latest === watts;
+    });
+}
+
+try {
+    await pg('initdb', '-U', 'browser', '--locale=C', '-E', 'UTF8', '--auth-local=trust', '--auth-host=reject');
+    await pg('pg_ctl', '-w', '-l', join(work, 'postgres.log'), '-o', "-k . -h '' -p 5432", 'start');
+    clusterStarted = true;
+    await manage('migrate', '--noinput');
+    browser = await chromium.launch({channel: process.env.BROWSER_CHANNEL, env});
+    await startWeb('weather');
+    await visit('empty weather source', async (page, openPage, text, requests) => {
+        await openPage('/');
+        await text('#observation-status', /^Waiting for the first reading\.$/);
+        assert.equal(await page.locator('#outdoor-temp-now').textContent(), '—');
+        await openPage('/history/');
+        assert.ok(await page.locator('#history-date').isDisabled());
+        assert.deepEqual(requests, [['weather', '0']]);
+    });
+
+    await manage('loaddata', 'weatherdata');
+    await visit('weather only', async (page, openPage, text, requests) => {
+        await openPage('/');
+        await text('#observation-status', /Last reading:/);
+        assert.equal(await page.locator('a[href^="/solar/"]').count(), 0);
+        await openPage('/history/');
+        await page.locator('#history-cards').waitFor({state: 'visible'});
+        assert.equal(await page.locator('#history-date').inputValue(), '2021-06-17');
+        assert.deepEqual(requests, [['weather', '0'], ['weather', '1']]);
+    });
+
+    await startWeb('setup', {WEATHER_ADAPTER: ''});
+    await visit('no sources', async (page, openPage, text, requests) => {
+        await openPage('/');
+        await text('body', /Enable a source in your environment/);
+        assert.deepEqual(requests, []);
+    });
+
+    inverter = await startInverter(0, 0, 360);
+    const port = inverter.address().port;
+    const solar = {SOLAR_ADAPTER: solarAdapter, SOLAR_API: `127.0.0.1:${port}`};
+    scheduler = await launch('scheduler', ['docker/poll-inverter.py'], {
+        ...solar, WEATHER_ADAPTER: '', POLL_SECONDS: '3',
+    });
+    await startWeb('solar', {...solar, WEATHER_ADAPTER: ''});
+    await waitForPower(0);
+    await visit('solar only', async (page, openPage, text, requests) => {
+        await openPage('/');
+        await text('#current-usage-from-solar', /^0\.000$/);
+        assert.equal(await page.locator('a[href="/history/"], #dashboard-light-card').count(), 0);
+        assert.equal(await page.locator('#current-usage-from-grid').textContent(), '—');
+        await openPage('/solar/history/');
+        await page.locator('#history-cards').waitFor({state: 'visible'});
+        assert.equal(await page.locator('#peak-usage-from-solar').textContent(), '0.000');
+        assert.deepEqual(requests, [['solar', '0'], ['solar', '1']]);
+    });
+
+    await closeServer(inverter);
+    inverter = undefined;
+    await until('Scheduler did not report the inverter outage.', async () =>
+        (await readFile(scheduler.log, 'utf8')).includes('Fronius returned no usable measurements.'));
+    await startWeb('combined', solar);
+    const timestamp = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    const upload = await fetch(base + '/weatherstation/updateweatherstation.php?' +
+        new URLSearchParams({dateutc: timestamp, tempf: '32'}));
+    assert.equal(upload.status, 200);
+    assert.equal((await upload.text()).trim(), 'success');
+    await visit('combined outage and recovery', async (page, openPage, text) => {
+        await openPage('/');
+        await text('#observation-status', /^Last reading:/);
+        assert.equal(await page.locator('#outdoor-temp-now').textContent(), '0.0');
+        assert.ok(await page.getByRole('link', {name: 'Solar', exact: true}).isVisible());
+        await openPage('/solar/');
+        await text('#observation-status', /^Stale/);
+        assert.equal(await page.locator('#current-usage-from-solar').textContent(), '0.000');
+        assert.match(await page.locator('#weather-observation-status').textContent(), /^Last reading:/);
+
+        inverter = await startInverter(port, 250);
+        await waitForPower(250);
+        assert.equal((await page.reload()).status(), 200);
+        await text('#current-usage-from-solar', /^0\.250$/);
+        assert.match(await page.locator('#observation-status').textContent(), /^Last reading:/);
+    });
+} finally {
+    await Promise.allSettled([browser?.close(), stop(web), stop(scheduler), inverter && closeServer(inverter)]);
+    if (clusterStarted) {
+        await pg('pg_ctl', '-w', '-m', 'fast', 'stop');
+    }
+    await rm(pgData, {recursive: true, force: true});
+}

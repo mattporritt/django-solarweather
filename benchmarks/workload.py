@@ -35,7 +35,8 @@ def database():
         if os.getenv(variable):
             raise RuntimeError(f"Unset {variable} before running the benchmark")
     OUTPUT.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=OUTPUT) as directory:
+    # Keep the private socket path short enough for standard CI checkout paths.
+    with tempfile.TemporaryDirectory(dir=OUTPUT.parent, prefix="bench-") as directory:
         root = Path(directory)
         data = root / "pg"
         if len(os.fsencode(data / ".s.PGSQL.5432")) >= 104:
@@ -56,6 +57,9 @@ def database():
                 ALLOWED_HOSTS=["testserver"],
                 TIME_ZONE=SITE.key,
                 USE_TZ=True,
+                WEATHER_ADAPTER="weather.adapters.LegacyWeatherAdapter",
+                SOLAR_ADAPTER="solar.adapters.FroniusAdapter",
+                SOLAR_API="inverter.invalid",
                 WEATHER_SOURCE_ID=SOURCE_IDS["weather"],
                 SOLAR_SOURCE_ID=SOURCE_IDS["solar"],
                 ROOT_URLCONF="solarweather.urls",
