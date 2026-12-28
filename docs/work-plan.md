@@ -4,7 +4,7 @@
 
 **First release goal** — Start SolarWeather with Docker Compose, receive local weather observations, open live and historical charts, and recover after a restart with no inverter or MQTT broker configured. Use the same application image for solar-only and combined installations. Keep the current station protocol and Fronius integration usable.
 
-**Current baseline** — Use the [Docker quick start](docker.md), [development guide](development.md) and [measured benchmark](benchmark.md). Stage A now runs locally. CI and the target host still need separate validation. The history page fixes also make both history endpoints available for benchmarking. Follow the [device trials](device-discovery.md) in parallel with the adapter work. A successful synthetic replay does not establish hardware compatibility.
+**Current baseline** — Use the [Docker quick start](docker.md), [development guide](development.md) and [measured benchmark](benchmark.md). Stage A has passed [runtime CI](https://github.com/mattporritt/django-solarweather/actions/runs/52196873928) and [Compose CI](https://github.com/mattporritt/django-solarweather/actions/runs/52196955784). The target host still needs validation. See the [agent handoff](agent-handoff.md) for parallel assignments. The history page fixes also make both history endpoints available for benchmarking. Follow the [device trials](device-discovery.md) in parallel with the adapter work. A successful synthetic replay does not establish hardware compatibility.
 
 This document explains the design, sequencing and release tests. GitHub holds current status and task-level acceptance criteria. The numbers below are proposed budgets and deployment choices until measured on the target hardware.
 
@@ -14,7 +14,7 @@ The original developer guide describes a manually provisioned Django, Gunicorn, 
 
 | Existing behaviour or problem | Decision for this release |
 | --- | --- |
-| Web and database on separate low-memory boards | Start with Compose on one shared PC. Keep application and database in separate containers with configurable CPU, memory and log limits. |
+| Web and database on separate low-memory boards | Use [shared-host routing](shared-host.md) on one PC. Keep application and database in separate containers with configurable CPU, memory and log limits. |
 | Three cron invocations a minute and weekly partition creation | One scheduler owns polling and maintenance. Allow a 20-second Fronius cadence. Configure the interval per source. A push receiver needs no polling job. |
 | Local settings module, host-specific paths and a manual asset build | Provide validated environment settings, example configuration, mounted secrets, container logs and a reproducible asset build. |
 | Legacy Weather Underground-style GET uploads | Keep a compatibility adapter. Prefer a supported, configurable local upload for Ecowitt. Avoid dependencies on DNS overrides. |
@@ -108,6 +108,8 @@ Run live and history requests with ingestion active. Start with one client and r
 Agree budgets against the baseline before tuning. A missed target needs measured evidence and a follow-up decision. Do not use emulated builds as hardware performance results.
 
 ## Deployment and rollback
+
+Use one reverse proxy for the host. Choose a unique project name and dedicated hostname using the [shared-host guide](shared-host.md). Remote read-only browser access is [future issue #25](https://github.com/mattporritt/django-solarweather/issues/25). Keep local collection working without it.
 
 1. **Rehearse off-host.** Start from an empty volume, verify asset imports and health, replay both legacy formats, and exercise one-source configurations. Document a fresh installation and an upgrade separately.
 2. **Preserve history.** If an archive exists, inventory PostgreSQL versions, extensions, partitions and source aliases. Protect a logical backup off-host and verify its checksum. Restore into an isolated volume. Compare row counts, time ranges, samples, sequence values and the next insert. Rebuild summaries and explain corrected totals. If there is no archive, rehearse on a representative fixture backup.

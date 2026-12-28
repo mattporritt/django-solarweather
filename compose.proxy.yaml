@@ -1,0 +1,15 @@
+# Opt-in override for a reverse proxy running in its own Compose project.
+# Connect the proxy and this web service to a dedicated external network.
+services:
+  web:
+    ports: !reset []
+    networks:
+      default: {}
+      proxy:
+        aliases:
+          - ${COMPOSE_PROJECT_NAME}-web
+
+networks:
+  proxy:
+    external: true
+    name: ${SOLARWEATHER_PROXY_NETWORK:?Set the name of the dedicated proxy network}

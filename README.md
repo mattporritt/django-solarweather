@@ -13,8 +13,11 @@ docker compose up -d --build --wait
 
 Open [weather](http://127.0.0.1:8000/) or [solar](http://127.0.0.1:8000/solar/). The setup script creates a private `.env` once. On later starts run only the Compose command. The default deployment binds to loopback and starts with no readings. Use the [disposable fixture example](docs/docker.md#check-a-disposable-installation-with-example-data) to explore historical data without hardware.
 
+For a machine serving several applications, choose the [shared-host setup](docs/shared-host.md) before first startup. The optional proxy configuration leaves all host ports unpublished.
+
 ## Guides
 
+- [Agent handoff and task map](docs/agent-handoff.md) and [repository instructions](AGENTS.md)
 - [Docker deployment, backups and recovery](docs/docker.md)
 - [Development setup, asset build and tests](docs/development.md)
 - [WS2910 upload trial and Solis telemetry options](docs/device-discovery.md)
