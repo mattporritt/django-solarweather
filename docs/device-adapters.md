@@ -21,6 +21,8 @@ Unknown measurements are SQL `NULL` and JSON `null`. A reported zero is stored a
 
 The legacy `GET /weatherstation/updateweatherstation.php` returns `200 success` for an accepted or replayed message, 400 for an invalid observation and 404 if the push adapter is disabled. The legacy route accepts the existing station query format, so keep it private as described in the [shared-host guide](shared-host.md). It takes the timestamp from `dateutc` and converts units before storage.
 
+The live weather report queries the selected source for daily, monthly and yearly extrema, one aggregate query per period. Solar weekly totals run from Sunday midnight to the following Sunday midnight in `TIME_ZONE`. A committed observation invalidates the totals for its source and affected periods. The live and dated solar surplus card shows an em dash when generation and consumption cover different intervals or share no measured interval. Each energy total still shows the available measurements for its channel.
+
 Run `python manage.py queryinverter` once to poll the active solar adapter. Fronius uses the timestamps in the device response headers and combines the meter and inverter snapshots when their timestamps are within 10 seconds. The newer timestamp identifies the combined sample. If they are further apart, the newer usable snapshot supplies the observation. Each endpoint gets at most two attempts with 1-second connect and 2-second read timeouts. A missing or nonresponding endpoint can still leave a usable sample from the other endpoint. Missing overnight inverter fields remain unknown. An invalid response fails the command before storage, as does a poll with no usable measurements.
 
 ## Upgrade, replay and rollback

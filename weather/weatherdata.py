@@ -380,18 +380,31 @@ class WeatherData:
 
         }
 
-        latest = readings('weather').order_by('-time_stamp', '-id').values(*WeatherData.weather_metrics).first() or {}
+        observations = readings('weather')
+        latest = observations.order_by('-time_stamp', '-id').values(*WeatherData.weather_metrics).first() or {}
+        midnight = date_object.replace(hour=0, minute=0, second=0, microsecond=0, fold=0)
+        year = observations.filter(
+            time_year=midnight.year, time_stamp__gte=midnight.replace(month=1, day=1).timestamp(),
+        )
+        month = year.filter(time_month=midnight.month, time_stamp__gte=midnight.replace(day=1).timestamp())
+        day = month.filter(time_day=midnight.day, time_stamp__gte=midnight.timestamp())
+        aggregates = [
+            aggregate(metric)
+            for metric in WeatherData.weather_metrics
+            for aggregate in (Min, Max)
+        ]
+        extrema = {
+            label: rows.aggregate(*aggregates)
+            for label, rows in (('daily', day), ('monthly', month), ('yearly', year))
+        }
         result_data = {}
 
         for metric in WeatherData.weather_metrics:
             result_data[metric] = {}
             result_data[metric]['latest'] = latest.get(metric)
-            result_data[metric]['daily_max'] = WeatherData.get_max(metric, 'day', time_obj).get('{0}__max'.format(metric))
-            result_data[metric]['daily_min'] = WeatherData.get_min(metric, 'day', time_obj).get('{0}__min'.format(metric))
-            result_data[metric]['monthly_max'] = WeatherData.get_max(metric, 'month', time_obj).get('{0}__max'.format(metric))
-            result_data[metric]['monthly_min'] = WeatherData.get_min(metric, 'month', time_obj).get('{0}__min'.format(metric))
-            result_data[metric]['yearly_max'] = WeatherData.get_max(metric, 'year', time_obj).get('{0}__max'.format(metric))
-            result_data[metric]['yearly_min'] = WeatherData.get_min(metric, 'year', time_obj).get('{0}__min'.format(metric))
+            for label, values in extrema.items():
+                result_data[metric][f'{label}_min'] = values[f'{metric}__min']
+                result_data[metric][f'{label}_max'] = values[f'{metric}__max']
 
             # Get the trend data.
             if metric in WeatherData.weather_trends:

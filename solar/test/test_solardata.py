@@ -206,9 +206,10 @@ class SolarDataUnitTestCase(TestCase):
         accum_val = solar_data.get_accumulated(metric, 'month', time_obj)
         self.assertEqual(accum_val, 19.875)
 
-        # Test week.
+        # The fixture has October period fields on September timestamps.
+        # The weekly report uses the actual Sunday-to-Sunday timestamp range.
         accum_val = solar_data.get_accumulated(metric, 'week', time_obj)
-        self.assertEqual(accum_val, 19.875)
+        self.assertIsNone(accum_val)
 
         # Test day.
         accum_val = solar_data.get_accumulated(metric, 'day', time_obj)

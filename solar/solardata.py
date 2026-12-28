@@ -22,12 +22,14 @@
 # @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
 # ==============================================================================
 
-from datetime import datetime, timedelta
+from datetime import date, datetime, time, timedelta
+from itertools import pairwise
+from uuid import uuid4
 from django.utils.timezone import get_default_timezone
 from django.db.models import Max
 from system.conversion import UnitConversion
 from system.history import date_range
-from system.observations import period_cache_key, readings
+from system.observations import period_cache_key, readings, solar_period_start, solar_totals_version_key
 from django.core.cache import cache
 
 import logging
@@ -72,7 +74,7 @@ class SolarData:
         # Split out timestamp to date components.
         date_object = datetime.fromtimestamp(timestamp, get_default_timezone())
 
-        start = date_object - timedelta(days=(date_object.weekday() + 1) % 7)
+        start = solar_period_start(date_object.date(), 'week')
         end = start + timedelta(days=6)
 
         time_obj = {
@@ -123,73 +125,61 @@ class SolarData:
 
     @staticmethod
     def get_accumulated(metric: str, period: str, time_obj: dict, usecache: bool = True) -> float | None:
-        """
-        Get the accumulated value for a metric for the given period (day, month, week, or year).
-        By accumulated we mean the area under the curve. For example the total power generated for a day.
-        If the value is not cached it is calculated and then the value is set in the cache
+        """Return one energy total in Wh for the selected period."""
+        metrics = None if metric in SolarData.accumulated_metrics else (metric,)
+        return SolarData.get_period_energy(period, time_obj, usecache, metrics)[metric]
 
-        :param metric: The metric to get the daily value for, e.g. uv_index
-        :param period: The period the maximum relates to. i.e. 'year', 'month', 'day'.
-        :param time_obj: The object that contains the time data.
-        :param usecache: Use max value from cache. False means get from database.
-        :return: The accumulated value.
-        """
+    @staticmethod
+    def get_period_energy(period: str, time_obj: dict, usecache: bool = True, metrics=None) -> dict:
+        """Read the period's observations once for both energy totals and daily balance."""
+        year, month, day = (time_obj[part] for part in ('year', 'month', 'day'))
+        start = solar_period_start(date(year, month, day), period)
+        metrics = metrics or SolarData.accumulated_metrics
 
-        accum_value = 0
+        # Capture the version before querying. A commit deletes the version;
+        # an in-flight reader can only publish results under its old version.
+        version_key = solar_totals_version_key(period, start)
+        version = cache.get_or_set(version_key, lambda: uuid4().hex, 3600)
+        key = f"{version_key}_{version}_{'_'.join(metrics)}"
+        if usecache and (cached := cache.get(key)) is not None:
+            return cached
 
-        # Get value from cache.
-        # If cache is empty or invalid get value from the database. Then store in cache.
-        if period == 'year':
-            cache_key = period_cache_key('solar', 'accum', metric, str(time_obj['year']))
-            cache_val = cache.get(cache_key)
-            if (cache_val is None) or (usecache is False):
-                accum_objects = readings('solar')\
-                    .filter(time_year=time_obj['year']) \
-                    .values('time_stamp', metric) \
-                    .order_by('time_stamp')
-                accum_value = SolarData.get_accumulated_area(accum_objects, metric, 'time_stamp')
-                cache.set(cache_key, accum_value, 3600)
-            else:
-                accum_value = cache_val
-        elif period == 'month':
-            cache_key = period_cache_key('solar', 'accum', metric, str(time_obj['year']), str(time_obj['month']))
-            cache_val = cache.get(cache_key)
-            if (cache_val is None) or (usecache is False):
-                accum_objects = readings('solar') \
-                    .filter(time_year=time_obj['year'], time_month=time_obj['month']) \
-                    .values('time_stamp', metric)\
-                    .order_by('time_stamp')
-                accum_value = SolarData.get_accumulated_area(accum_objects, metric, 'time_stamp')
-                cache.set(cache_key, accum_value, 3600)
-            else:
-                accum_value = cache_val
-        elif period == 'week':
-            cache_key = period_cache_key('solar', 'accum', metric, str(time_obj['year']), 'week', str(time_obj['week']))
-            cache_val = cache.get(cache_key)
-            if (cache_val is None) or (usecache is False):
-                accum_objects = readings('solar') \
-                    .filter(time_year=time_obj['year'], time_month=time_obj['month'],
-                            time_day__gte=time_obj['week_start_day'], time_day__lte=time_obj['week_end_day']) \
-                    .values('time_stamp', metric) \
-                    .order_by('time_stamp')
-                accum_value = SolarData.get_accumulated_area(accum_objects, metric, 'time_stamp')
-                cache.set(cache_key, accum_value, 1800)
-            else:
-                accum_value = cache_val
-        elif period == 'day':
-            cache_key = period_cache_key('solar', 'accum', metric, str(time_obj['year']), str(time_obj['month']), str(time_obj['day']))
-            cache_val = cache.get(cache_key)
-            if (cache_val is None) or (usecache is False):
-                accum_objects = readings('solar') \
-                    .filter(time_year=time_obj['year'], time_month=time_obj['month'], time_day=time_obj['day']) \
-                    .values('time_stamp', metric) \
-                    .order_by('time_stamp')
-                accum_value = SolarData.get_accumulated_area(accum_objects, metric, 'time_stamp')
-                cache.set(cache_key, accum_value, 600)
-            else:
-                accum_value = cache_val
+        rows = readings('solar').values('time_stamp', *metrics).order_by('time_stamp', 'id')
+        if period == 'week':
+            tz = get_default_timezone()
+            lower = datetime.combine(start, time.min, tz)
+            upper = datetime.combine(start + timedelta(days=7), time.min, tz)
+            rows = rows.filter(time_stamp__gte=int(lower.timestamp()), time_stamp__lt=int(upper.timestamp()))
+        else:
+            filters = {'time_year': year}
+            if period in ('day', 'month'):
+                filters['time_month'] = month
+            if period == 'day':
+                filters['time_day'] = day
+            rows = rows.filter(**filters)
 
-        return accum_value
+        totals = {metric: SolarData.get_accumulated_area(rows, metric, 'time_stamp') for metric in metrics}
+        if period == 'day' and metrics == SolarData.accumulated_metrics:
+            totals['surplus'] = SolarData.get_daily_surplus(rows, totals)
+        cache.set(key, totals, {'day': 600, 'week': 1800}.get(period, 3600))
+        return totals
+
+    @staticmethod
+    def get_daily_surplus(rows, totals):
+        """A balance requires identical measurement coverage and a shared interval."""
+        generated, used = SolarData.accumulated_metrics
+        has_coverage = False
+        for previous, current in pairwise(rows):
+            if previous['time_stamp'] == current['time_stamp']:
+                continue
+            has_generation = previous[generated] is not None and current[generated] is not None
+            has_usage = previous[used] is not None and current[used] is not None
+            if has_generation != has_usage:
+                return None
+            has_coverage |= has_generation
+        if has_coverage:
+            return totals[generated] - totals[used]
+        return None
 
     @staticmethod
     def get_trend(metric: str, period: str, time_obj: dict) -> list:
@@ -248,16 +238,15 @@ class SolarData:
         date_object = SolarData.get_date_obj(timestamp)
 
         latest = readings('solar').order_by('-time_stamp', '-id').values(*SolarData.solar_metrics).first() or {}
-        result_data = {}
+        energy = {period: SolarData.get_period_energy(period, date_object) for period in ('day', 'week', 'month')}
+        result_data = {'energy_balance': {'day': energy['day']['surplus']}}
 
         for metric in SolarData.solar_metrics:
             result_data[metric] = {}
             result_data[metric]['latest'] = latest.get(metric)
 
             if metric in SolarData.accumulated_metrics:
-                result_data[metric]['day'] = SolarData.get_accumulated(metric, 'day', date_object)
-                result_data[metric]['week'] = SolarData.get_accumulated(metric, 'week', date_object)
-                result_data[metric]['month'] = SolarData.get_accumulated(metric, 'month', date_object)
+                result_data[metric].update({period: totals[metric] for period, totals in energy.items()})
 
             # Get the trend data.
             if metric in SolarData.solar_trends:
@@ -346,7 +335,8 @@ class SolarData:
         # Split out timestamp to date components.
         date_object = SolarData.get_date_obj(timestamp)
 
-        result_data = {}
+        energy = {period: SolarData.get_period_energy(period, date_object) for period in ('day', 'week', 'month')}
+        result_data = {'energy_balance': {'day': energy['day']['surplus']}}
 
         for metric in SolarData.solar_metrics:
             result_data[metric] = {}
@@ -354,9 +344,7 @@ class SolarData:
                 '{0}__max'.format(metric))
 
             if metric in SolarData.accumulated_metrics:
-                result_data[metric]['day'] = SolarData.get_accumulated(metric, 'day', date_object)
-                result_data[metric]['week'] = SolarData.get_accumulated(metric, 'week', date_object)
-                result_data[metric]['month'] = SolarData.get_accumulated(metric, 'month', date_object)
+                result_data[metric].update({period: totals[metric] for period, totals in energy.items()})
 
             # Get the trend data.
             if metric in SolarData.solar_trends:

@@ -18,6 +18,7 @@ OUTPUT = Path(__file__).resolve().parents[1] / "_smoke_test" / "benchmark"
 SITE = ZoneInfo("Australia/Melbourne")
 START = datetime(2025, 1, 1, tzinfo=SITE)
 EPOCH = int(START.timestamp())
+SOURCE_IDS = {"weather": "benchmark-weather", "solar": "benchmark-solar"}
 
 
 def midnight(days):
@@ -55,6 +56,8 @@ def database():
                 ALLOWED_HOSTS=["testserver"],
                 TIME_ZONE=SITE.key,
                 USE_TZ=True,
+                WEATHER_SOURCE_ID=SOURCE_IDS["weather"],
+                SOLAR_SOURCE_ID=SOURCE_IDS["solar"],
                 ROOT_URLCONF="solarweather.urls",
                 INSTALLED_APPS=["django.contrib.contenttypes", "django.contrib.postgres",
                                 "psqlextra", "system", "solar", "weather"],
@@ -82,6 +85,9 @@ def database():
 VALUES = {
     "time_stamp": "t",
     "date_utc": "to_timestamp(t)",
+    "received_at": "to_timestamp(t)",
+    "source_id": "%s",
+    "quality": "'complete'",
     "time_year": "extract(year from local_time)",
     "time_month": "extract(month from local_time)",
     "time_day": "extract(day from local_time)",
@@ -124,12 +130,12 @@ def samples(start, stop, step):
 
 
 def insert(source, start, stop):
-    statement, step = source
+    statement, step, alias = source
     rows = samples(start, stop, step)
     if not rows:
         return 0
     with connection.cursor() as cursor:
-        cursor.execute(statement, [SITE.key, rows.start, rows.stop - 1, step])
+        cursor.execute(statement, [alias, SITE.key, rows.start, rows.stop - 1, step])
         if cursor.rowcount != len(rows):
             raise RuntimeError("Unexpected row count")
         return cursor.rowcount
@@ -158,5 +164,5 @@ def prepare(cadences, last_day):
             upper = (lower + timedelta(days=32)).replace(day=1)
             with connection.schema_editor() as editor:
                 editor.add_range_partition(model, f"2025_{month:02}", int(lower.timestamp()), int(upper.timestamp()))
-        sources[name] = (insert_statement(model), cadences[name])
+        sources[name] = (insert_statement(model), cadences[name], SOURCE_IDS[name])
     return sources

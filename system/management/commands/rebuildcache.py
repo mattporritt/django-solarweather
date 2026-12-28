@@ -71,18 +71,13 @@ class Command(BaseCommand):
 
         self.stdout.write(self.style.SUCCESS('Getting Solar data...'))
         solar_start_time = time.time()
-        solar_data = SolarData.get_data()
+        SolarData.get_data()
         self.stdout.write(self.style.SUCCESS('Solar data fetched: {0:.1f} seconds'.format(time.time() - solar_start_time)))
         self.stdout.write('\n')
 
         self.stdout.write(self.style.SUCCESS('Setting Solar data cache...'))
         solar_set_start_time = time.time()
-        for metric in solar_data:
-            if metric == 'solar_radiation' or metric == 'uv_index':
-                continue
-            SolarData.get_accumulated(metric, 'day', time_obj, False)
-            SolarData.get_accumulated(metric, 'month', time_obj, False)
-            SolarData.get_accumulated(metric, 'year', time_obj, False)
+        SolarData.get_period_energy('year', time_obj)
         self.stdout.write(self.style.SUCCESS('Solar cache set: {0:.1f} seconds'.format(time.time() - solar_set_start_time)))
         self.stdout.write('\n')
 

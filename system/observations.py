@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime, timezone as datetime_timezone
+from datetime import datetime, timedelta, timezone as datetime_timezone
 import math
 import re
 
@@ -148,21 +148,37 @@ def period_cache_key(domain, kind, metric, *parts, alias=None):
     return '_'.join(map(str, (*prefix, kind, metric, *parts)))
 
 
+def solar_period_start(day, period):
+    if period == 'week':
+        return day - timedelta(days=(day.weekday() + 1) % 7)
+    if period == 'month':
+        return day.replace(day=1)
+    if period == 'year':
+        return day.replace(month=1, day=1)
+    return day
+
+
+def solar_totals_version_key(period, start, alias=None):
+    return period_cache_key('solar', 'energy_version', period, start, alias=alias)
+
+
 def _invalidate_periods(domain, alias, local_time):
     year, month, day = local_time.year, local_time.month, local_time.day
-    # The existing solar week cache uses an ISO week number and calendar year.
     periods = [(year,), (year, month), (year, month, day)]
     if domain == 'weather':
         metrics = ((kind, name) for kind in ('min', 'max') for name in WEATHER_CHANNELS)
     else:
         metrics = [('max', name) for name in SOLAR_CHANNELS]
-        metrics += [('accum', name) for name in ('inverter_ac_power', 'power_consumption')]
     keys = [
         period_cache_key(domain, kind, metric, *period, alias=alias)
         for kind, metric in metrics
-        for period in (periods + [(year, 'week', local_time.isocalendar().week)]
-                       if kind == 'accum' else periods)
+        for period in periods
     ]
+    if domain == 'solar':
+        keys.extend(
+            solar_totals_version_key(period, solar_period_start(local_time.date(), period), alias)
+            for period in ('day', 'week', 'month', 'year')
+        )
     cache.delete_many(keys)
 
 

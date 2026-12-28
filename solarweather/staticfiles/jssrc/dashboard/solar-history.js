@@ -179,9 +179,7 @@ const updateDashboard = (data) => {
     usedWeek.textContent = reading(used.week, 1, 1000);
     usedMonth.textContent = reading(used.month, 1, 1000);
 
-    const surplus = Number.isFinite(generated.day) && Number.isFinite(used.day)
-        ? generated.day - used.day : null;
-    energyBalanceSurplus.textContent = reading(surplus, 3, 1000);
+    energyBalanceSurplus.textContent = reading(data.energy_balance.day, 3, 1000);
     solarGenerationTotal.textContent = generatedDay.textContent;
 
     updateCharts(solarCharts, data);

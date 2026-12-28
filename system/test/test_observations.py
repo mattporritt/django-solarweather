@@ -1,6 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from io import StringIO
 from threading import Barrier
 from unittest.mock import patch
@@ -8,15 +8,17 @@ from unittest.mock import patch
 from django.core.cache import cache
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.db import connections, transaction
+from django.db import connection, connections, transaction
 from django.test import TestCase, TransactionTestCase, override_settings
+from django.test.utils import CaptureQueriesContext
+from django.utils.timezone import get_default_timezone
 import requests
 import requests_mock
 
 from solar.models import SolarData
 from solar.solardata import SolarData as SolarReporting
 from solar.test.test_data import test_grid_data, test_inverter_data
-from system.observations import Sample, collect, period_cache_key
+from system.observations import Sample, collect, ingest, period_cache_key, source_id
 from weather.models import WeatherData
 from weather.weatherdata import WeatherData as WeatherReporting
 
@@ -150,6 +152,10 @@ class ObservationEntryPointTests(TestCase):
 
 
 class ObservationTransactionTests(TransactionTestCase):
+    def setUp(self):
+        cache.clear()
+        self.addCleanup(cache.clear)
+
     def test_rollback_and_after_commit_invalidation(self):
         key = period_cache_key('weather', 'max', 'outdoor_temp', 2022, 1, 1)
         cache.set(key, 7)
@@ -189,3 +195,85 @@ class ObservationTransactionTests(TransactionTestCase):
         self.assertIsNone(SolarReporting.get_accumulated_area(rows, 'power', 'time'))
         rows += [{'time': 180, 'power': 10}]
         self.assertAlmostEqual(SolarReporting.get_accumulated_area(rows, 'power', 'time'), 10 / 60)
+
+    def test_weather_refreshes_after_upload_stay_within_query_budget(self):
+        timestamp = int(datetime(2024, 2, 16, tzinfo=timezone.utc).timestamp())
+        self.assertEqual(self.client.get(
+            WEATHER_URL, {'dateutc': '2024-02-16 00:00:00', 'tempf': '32'},
+        ).status_code, 200)
+        self.client.get('/dataajax/', {'timestamp': timestamp})
+        self.assertEqual(self.client.get(
+            WEATHER_URL, {'dateutc': '2024-02-16 00:01:00', 'tempf': '68'},
+        ).status_code, 200)
+
+        for _ in range(2):
+            with CaptureQueriesContext(connection) as queries:
+                response = self.client.get('/dataajax/', {'timestamp': timestamp})
+            self.assertEqual(response.status_code, 200)
+            self.assertLessEqual(len(queries), 10)
+            data = response.json()['outdoor_temp']
+            for period in ('daily', 'monthly', 'yearly'):
+                self.assertEqual(data[f'{period}_min'], 0)
+                self.assertEqual(data[f'{period}_max'], 20)
+
+    def store_solar(self, observed, generation, grid=None):
+        channels = {'inverter_ac_power': 'W', 'grid_power_usage_real': 'W'}
+        measurements = {'inverter_ac_power': generation, 'grid_power_usage_real': grid}
+        ingest('solar', source_id('solar'), channels, Sample(observed, measurements), observed)
+
+    def test_late_sunday_updates_the_same_week_across_year_end(self):
+        sunday = datetime(2024, 12, 29, 10, tzinfo=get_default_timezone())
+        monday = sunday + timedelta(days=1)
+        new_year = sunday + timedelta(days=3)
+        self.store_solar(monday, 100)
+        self.store_solar(monday + timedelta(hours=1), 100)
+
+        def week_total(observed):
+            time_obj = SolarReporting.get_date_obj(observed.timestamp())
+            return SolarReporting.get_accumulated('inverter_ac_power', 'week', time_obj)
+
+        self.assertEqual(week_total(monday), 100)
+        self.assertEqual(week_total(new_year), 100)
+        self.store_solar(sunday, 100)
+        self.assertEqual(week_total(monday), 2500)
+        self.assertEqual(week_total(new_year), 2500)
+        self.assertEqual(week_total(sunday), 2500)
+        self.assertIsNone(week_total(sunday + timedelta(days=7)))
+
+    def test_commit_during_energy_cache_fill_leaves_next_reader_fresh(self):
+        first = datetime(2024, 2, 16, 10, tzinfo=get_default_timezone())
+        self.store_solar(first, 100)
+        self.store_solar(first + timedelta(hours=1), 100)
+        time_obj = SolarReporting.get_date_obj(first.timestamp())
+        integrate = SolarReporting.get_accumulated_area
+
+        def commit_after_query(rows, metric, time_field):
+            total = integrate(rows, metric, time_field)
+            if metric == 'inverter_ac_power':
+                self.store_solar(first + timedelta(hours=2), 100)
+            return total
+
+        with patch.object(SolarReporting, 'get_accumulated_area', side_effect=commit_after_query):
+            self.assertEqual(SolarReporting.get_accumulated('inverter_ac_power', 'day', time_obj), 100)
+        self.assertEqual(SolarReporting.get_accumulated('inverter_ac_power', 'day', time_obj), 200)
+
+    def test_live_and_dated_balance_requires_matching_coverage(self):
+        first = datetime(2024, 2, 16, 10, tzinfo=get_default_timezone())
+        for hour, grid in enumerate((0, 0, None, None)):
+            self.store_solar(first + timedelta(hours=hour), 100, grid)
+        next_day = first + timedelta(days=1)
+        for hour in range(2):
+            self.store_solar(next_day + timedelta(hours=hour), 0, 0)
+
+        for history in ('0', '1'):
+            with self.subTest(history=history):
+                outage = self.client.get('/dataajax/', {
+                    'dashboard': 'solar', 'history': history, 'date': first.date().isoformat(),
+                }).json()
+                self.assertEqual(outage['inverter_ac_power']['day'], 300)
+                self.assertEqual(outage['power_consumption']['day'], 100)
+                self.assertIsNone(outage['energy_balance']['day'])
+                measured_zero = self.client.get('/dataajax/', {
+                    'dashboard': 'solar', 'history': history, 'date': next_day.date().isoformat(),
+                }).json()
+                self.assertEqual(measured_zero['energy_balance']['day'], 0)

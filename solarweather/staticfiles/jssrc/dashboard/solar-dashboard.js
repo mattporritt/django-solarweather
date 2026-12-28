@@ -191,9 +191,7 @@ const updateDashboard = (data) => {
 
     currentUvIndex.textContent = reading(data.uv_index.latest, 0);
     currentLightIntensity.textContent = reading(data.solar_radiation.latest, 2);
-    const surplus = Number.isFinite(generated.day) && Number.isFinite(used.day)
-        ? generated.day - used.day : null;
-    energyBalanceSurplus.textContent = reading(surplus, 3, 1000);
+    energyBalanceSurplus.textContent = reading(data.energy_balance.day, 3, 1000);
     solarGenerationTotal.textContent = generatedDay.textContent;
 
     updateCharts(solarCharts, data);
