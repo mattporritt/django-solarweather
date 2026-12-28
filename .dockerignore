@@ -1,0 +1,26 @@
+# Only include source inputs. Never send host credentials or generated test data.
+**
+!manage.py
+!requirements.txt
+!package.json
+!package-lock.json
+!docker/
+!docker/poll-inverter.py
+!solar/
+!solar/**
+!solarweather/
+!solarweather/**
+!system/
+!system/**
+!weather/
+!weather/**
+**/test/
+**/__pycache__/
+**/*.pyc
+**/._*
+**/.DS_Store
+**/settings_local.py
+**/local_settings.py
+**/.env*
+**/*.pem
+**/*.key

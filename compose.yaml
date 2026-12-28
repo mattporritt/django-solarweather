@@ -1,0 +1,89 @@
+x-logging: &logging
+  driver: local
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-app: &app
+  image: ${COMPOSE_PROJECT_NAME}-app:local
+  pull_policy: never
+  init: true
+  read_only: true
+  tmpfs:
+    - /tmp:size=32m,mode=1777
+  volumes:
+    - cache:/app/.cache
+  logging: *logging
+  cpus: ${WEB_CPUS:-1}
+  mem_limit: ${WEB_MEMORY:-512m}
+  environment:
+    DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?Run sh docker/initialise-env.sh}
+    DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1,[::1]}
+    TIME_ZONE: ${TIME_ZONE:-Australia/Melbourne}
+    POSTGRES_HOST: db
+    POSTGRES_PORT: "5432"
+    POSTGRES_DB: ${POSTGRES_DB:-solarweather}
+    POSTGRES_USER: ${POSTGRES_USER:-solarweather}
+    POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    WEB_CONCURRENCY: ${WEB_CONCURRENCY:-2}
+    SOLAR_API: ${SOLAR_API:-}
+    POLL_SECONDS: ${POLL_SECONDS:-20}
+  depends_on:
+    db:
+      condition: service_healthy
+    migrate:
+      condition: service_completed_successfully
+
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    cpus: ${DB_CPUS:-1}
+    mem_limit: ${DB_MEMORY:-512m}
+    logging: *logging
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-solarweather}
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?Set POSTGRES_ADMIN_PASSWORD in .env}
+      APP_USER: ${POSTGRES_USER:-solarweather}
+      APP_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+      - ./docker/init-db.sql:/docker-entrypoint-initdb.d/init-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 15s
+
+  migrate:
+    <<: *app
+    command: ["python", "manage.py", "migrate", "--noinput"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  web:
+    <<: *app
+    build: .
+    restart: unless-stopped
+    ports:
+      - "${WEB_BIND:-127.0.0.1}:${WEB_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/healthz/', timeout=3).close()"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 15s
+
+  scheduler:
+    <<: *app
+    profiles: [solar]
+    command: ["python", "docker/poll-inverter.py"]
+    restart: on-failure:3
+    cpus: ${SCHEDULER_CPUS:-0.5}
+    mem_limit: ${SCHEDULER_MEMORY:-256m}
+
+volumes:
+  postgres:
+  cache:

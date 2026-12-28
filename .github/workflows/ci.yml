@@ -1,6 +1,10 @@
 name: SolarWeather
 
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -53,3 +57,30 @@ jobs:
           python manage.py makemigrations --check --dry-run
           python manage.py test --noinput
           python -m unittest discover -s tools
+
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      COMPOSE_PROJECT_NAME: solarweather-ci
+      WEB_PORT: '18000'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and start an isolated stack
+        run: |
+          sh docker/initialise-env.sh
+          docker compose up -d --build --wait --wait-timeout 150
+      - name: Exercise fresh and populated dashboards
+        run: |
+          base="http://127.0.0.1:${WEB_PORT}"
+          curl -fsS "$base/healthz/"
+          curl -fsS "$base/history/" | grep -F 'Waiting for the first reading.'
+          docker compose exec -T web python manage.py loaddata weatherdata solardata
+          for path in / /solar/ /history/ /solar/history/; do
+            curl -fsS "$base$path" -o /dev/null
+          done
+          curl -fsS "$base/dataajax/?dashboard=weather&history=1&date=2021-06-17" |
+            python3 -c 'import json, sys; assert json.load(sys.stdin)["indoor_temp"]["daily_max"] == 20'
+      - name: Remove CI containers and volumes
+        if: always()
+        run: docker compose down --volumes

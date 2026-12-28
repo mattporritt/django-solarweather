@@ -1,0 +1,54 @@
+# Dashboard performance baseline
+
+Use this local replay to compare changes to the Django JSON endpoints against [issue #8](https://github.com/mattporritt/django-solarweather/issues/8). Run the same command and workload before and after a change. Repeat on the shared host under both idle and representative competing load before making a release decision.
+
+## Run
+
+From the repository root use a non-root Linux or macOS account, a Python environment with `requirements.txt` installed, Git, and matching PostgreSQL server tools (`initdb` and `pg_ctl`) on PATH. Leave several GB free for the full year, especially at shorter sample intervals. The tool runs outside Compose and independently of any production services.
+
+```sh
+python -m unittest benchmarks.test_dashboard
+python -m benchmarks.dashboard --days 1 --clients 1 --repeats 1
+python -m benchmarks.dashboard --days 1 31 365 --clients 1 4 --repeats 5 \
+    --solar 20 --weather 60 --host-notes "CPU model, RAM, storage, limits and competing workload"
+```
+
+The default run covers days 1 and 31. Specify both days to calculate growth. Cadences are seconds per observation. The runner prints its report path under `_smoke_test/benchmark/`. Each JSON report includes configuration, per-request samples, percentiles, misses, insert lag, resources and query plans. Review machine paths and host notes before sharing extracts. Budget misses are reported without failing the command so that a baseline can be captured even with broken routes. Database setup or row-count failures abort the run.
+
+The runner creates a private Unix-socket PostgreSQL cluster, checks the data directory before migrations, and uses its own Django settings and filesystem cache. It refuses existing Django settings and libpq overrides that could redirect the connection. It accepts no database URL. It stops and removes the temporary cluster on exit. Use a short checkout path if the socket path exceeds the platform limit.
+
+## Method and limits
+
+- One synthetic source per domain, monthly partitions and fixed Melbourne calendar dates in 2025. Bulk seed in weekly transactions. Progress to each requested checkpoint in the same database. An overnight DST change affects the elapsed seconds, not the local calendar day.
+- For each client count and endpoint, run a cold set followed by a warm set. Clear the application cache before each cold wave. The last cold wave primes the warm set. Keep PostgreSQL and OS buffers intact. Each wave releases all clients and a database writer together. Parallel requests can share cache entries.
+- A wave advances simulated time by the longer sampling interval. At defaults the writer inserts three solar samples and one weather sample in two SQL statements. The last wave ends at the next local midnight. Verify cumulative row counts after each checkpoint. Lag is time from release to each insert completing. The synthetic writer bypasses device I/O, validation and cache-update threads, so this measures concurrent storage pressure and exposes read-path cache misses. Latest-value caches can be empty.
+- Use real Django test-client requests to `/dataajax/` in one Python process with fixed observation timestamps. This excludes the network, browser, production middleware and Gunicorn worker scheduling. Responses must be successful and contain the expected domain metric. Failed requests appear separately from successful timings.
+- Measure elapsed time, SQL cursor execution, Python energy integration including lazy row conversion (minus nested SQL execution), JSON response construction, query count and response bytes. Per-metric nearest-rank percentiles are independent. Replay the slowest captured SELECT per endpoint and client count after timing using `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)`. Inspect the plan tree for actual rows, shared hits, reads and temporary blocks.
+- Resource figures cover the request waves. CPU and block I/O are Python process deltas. Peak RSS is the process lifetime high-water mark. PostgreSQL block and temporary-file counters can lag and include preceding seed work. WAL bytes estimate write volume. OS caching means these counters cannot establish physical disk utilisation. Monitor the host separately during the shared-host trial.
+
+## Initial observations, 28 December 2026
+
+Local Apple M4 Pro, 12 CPUs, 24 GiB RAM, SSD, no explicit CPU or memory quotas, concurrent development. PostgreSQL 14.24 with 128 MiB shared buffers, Python 3.14.0, Django 5.2.20 and django-postgres-extra 2.0.9. Revision `a9cc6a0` with the in-progress build and history fixes. The original weather history API returned HTTP 500 before the fix. These figures include the working history route.
+
+The full command above yielded 600 successful responses, 24 query plans and no count mismatches. Each p95 below covers five samples for one client or twenty for four clients. With this small sample size, single-client p95 is the maximum. All values are milliseconds.
+
+| Clients | Endpoint | Day 1 warm p95 | Day 31 warm p95 | Day 365 warm p95 | Day 1 cold p95 | Day 31 cold p95 | Day 365 cold p95 |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | Weather live | 150.8 | 165.4 | 88.0 | 191.9 | 181.7 | 183.8 |
+| 1 | Weather history | 5.6 | 33.7 | 4.7 | 5.8 | 33.3 | 6.9 |
+| 1 | Solar live | 5.4 | 10.9 | 6.1 | 40.3 | 252.8 | 288.9 |
+| 1 | Solar history | 12.0 | 18.7 | 16.4 | 32.7 | 234.8 | 250.1 |
+| 4 | Weather live | 171.0 | 185.7 | 119.1 | 208.9 | 218.6 | 145.4 |
+| 4 | Weather history | 13.2 | 34.2 | 35.3 | 9.1 | 38.3 | 38.5 |
+| 4 | Solar live | 15.3 | 14.7 | 14.0 | 73.5 | 776.4 | 863.2 |
+| 4 | Solar history | 25.8 | 23.7 | 21.5 | 88.5 | 756.5 | 817.0 |
+
+| Day | Solar / weather rows | Python CPU seconds | Peak RSS MiB | PostgreSQL block reads | Worst insert lag ms |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 1 | 4,320 / 1,440 | 2.53 | 85 | 2,465 | 7.9 |
+| 31 | 133,920 / 44,640 | 11.37 | 289 | 2,817 | 5.4 |
+| 365 | 1,576,800 / 525,600 | 11.41 | 289 | 1,829 | 9.6 |
+
+**Missed budgets.** Live weather used 128 queries and cold solar history reached 11 against a target of 10. Warm day-31/day-one p95 exceeded 1.5× for weather history (6.05× single, 2.58× four), single-client solar live (2.01×) and single-client solar history (1.56×). Warm live p95 stayed below 500 ms and cold/history p95 below 2 seconds. Recheck these results with longer runs on the intended hardware.
+
+**Where to investigate.** The day-31 solar live plan returned 133,920 rows in a Merge Append with 2,967 shared block hits. Single-client cold medians were 232.4 ms total, 49.7 ms in SQL execution, 169.3 ms in integration and row conversion, and 0.093 ms constructing the 4,875-byte response. Prioritise reducing raw rows consumed by energy calculations. The slowest day-31 weather history plan touched 27,636 cached blocks to produce one result. Compare that plan with a daily summary before adding indexes.
