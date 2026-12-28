@@ -1,7 +1,8 @@
 {% load static %}
-{% load i18n %}
+{% load i18n tz %}
+{% get_current_timezone as site_timezone %}
 <!doctype html>
-<html lang="en">
+<html lang="en" data-timezone="{{ site_timezone }}">
     <head>
         <title>{% block title %}SolarWeather - Template{% endblock %}</title>
         <!-- IE -->

@@ -23,7 +23,9 @@
 # ==============================================================================
 
 from django.shortcuts import render
-from django.http import HttpResponseNotAllowed, JsonResponse
+from django.http import JsonResponse
+from django.utils.timezone import get_default_timezone
+from django.views.decorators.http import require_GET
 from weather.weatherdata import WeatherData
 from solar.solardata import SolarData
 from datetime import datetime
@@ -87,40 +89,26 @@ def solar_history(request):
     return render(request, 'system/solar_history.html', context)
 
 
+@require_GET
 def data_ajax(request):
-    """
-    This view handles ajax requests for the main dashboard.
+    """Resolve calendar dates on the server so browser timezones do not shift days."""
+    dashboard = request.GET.get('dashboard', 'weather')
+    source = {'weather': WeatherData, 'solar': SolarData}.get(dashboard)
+    history = request.GET.get('history', '0')
+    if source is None or history not in ('0', '1'):
+        return JsonResponse({'error': 'Invalid dashboard or history flag'}, status=400)
 
-    :param request:
-    :return:
-    """
+    try:
+        if 'date' in request.GET:
+            selected = datetime.strptime(request.GET['date'], '%Y-%m-%d')
+            timestamp = selected.replace(hour=12, tzinfo=get_default_timezone()).timestamp()
+        else:
+            timestamp = int(request.GET.get('timestamp', 0)) or datetime.now().timestamp()
+        # Both observation tables store epoch seconds in a PostgreSQL integer.
+        if not -(2**31) <= timestamp < 2**31:
+            raise ValueError
+    except (ValueError, OverflowError, OSError):
+        return JsonResponse({'error': 'Invalid date or timestamp'}, status=400)
 
-    if request.method == 'POST':
-        return HttpResponseNotAllowed(['GET'])
-    elif request.method == 'GET':
-        # If timestamp is not provided default to now.
-        timestamp = int(request.GET.get('timestamp', default=0))
-        if timestamp == 0:
-            timestamp = datetime.now().timestamp()
-
-        # Decide which dataset we are getting.
-        dashboard = str(request.GET.get('dashboard', default='weather'))
-
-        # Decide if we are getting historic data.
-        history = int(request.GET.get('history', default=0))
-
-        if dashboard == 'weather':
-            weather_data = WeatherData()
-            if history == 1:
-                result_data = weather_data.get_history(timestamp)
-            else:
-                result_data = weather_data.get_data(timestamp)
-        elif dashboard == 'solar':
-            solar_data = SolarData()
-            if history == 1:
-                result_data = solar_data.get_history(timestamp)
-            else:
-                result_data = solar_data.get_data(timestamp)
-
-        response = JsonResponse(result_data)
-        return response
+    data = source.get_history(timestamp) if history == '1' else source.get_data(timestamp)
+    return JsonResponse(data)

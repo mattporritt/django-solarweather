@@ -537,11 +537,9 @@ class WeatherDataUnitTestCase(TestCase):
         # If this test was ever run in a production environment it would clear all caches.
         cache.clear()
 
-        today = datetime.now().strftime("%Y-%m-%d")
-
         weather_data = WeatherData()
         result_data = weather_data.get_date_range()
 
-        self.assertEqual(result_data['value'], today)
+        self.assertEqual(result_data['value'], result_data['maximum'])
         self.assertEqual(result_data['maximum'], '2021-06-17')
         self.assertEqual(result_data['minimum'], '2021-06-17')

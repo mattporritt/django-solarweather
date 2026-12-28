@@ -9,7 +9,7 @@
     </div>
     <div class="card-body blur">
         <div class="overlay"></div>
-        <div class="dashboard-card-titles">RELATIVE NOW</div>
+        <div class="dashboard-card-titles">RELATIVE {% if maximum %}LAST{% else %}NOW{% endif %}</div>
         <div id="pressure-now" class="dashboard-card-value">0000.00</div>
         <div class="dashboard-card-extrema">
             <div class="dashboard-card-extrema-min-container">

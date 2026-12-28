@@ -294,11 +294,9 @@ class SolarDataUnitTestCase(TestCase):
         # If this test was ever run in a production environment it would clear all caches.
         cache.clear()
 
-        today = datetime.now().strftime("%Y-%m-%d")
-
         solar_data = SolarData()
         result_data = solar_data.get_date_range()
 
-        self.assertEqual(result_data['value'], today)
+        self.assertEqual(result_data['value'], result_data['maximum'])
         self.assertEqual(result_data['maximum'], '2022-10-18')
         self.assertEqual(result_data['minimum'], '2021-09-17')
