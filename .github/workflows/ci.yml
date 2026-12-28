@@ -64,6 +64,7 @@ jobs:
     env:
       COMPOSE_PROJECT_NAME: solarweather-ci
       WEB_PORT: '18000'
+      SOLARWEATHER_PROXY_NETWORK: solarweather-ci-proxy
     steps:
       - uses: actions/checkout@v4
       - name: Build and start an isolated stack
@@ -81,6 +82,23 @@ jobs:
           done
           curl -fsS "$base/dataajax/?dashboard=weather&history=1&date=2021-06-17" |
             python3 -c 'import json, sys; assert json.load(sys.stdin)["indoor_temp"]["daily_max"] == 20'
+      - name: Verify container proxy access without publishing a port
+        run: |
+          docker network create "$SOLARWEATHER_PROXY_NETWORK"
+          export DJANGO_ALLOWED_HOSTS=127.0.0.1,solarweather.test
+          docker compose -f compose.yaml -f compose.proxy.yaml up -d --wait --wait-timeout 150
+          test -z "$(docker port "$(docker compose ps -q web)")"
+          test "$(docker network inspect "$SOLARWEATHER_PROXY_NETWORK" --format '{{len .Containers}}')" = 1
+          docker run --rm -i --network "$SOLARWEATHER_PROXY_NETWORK" "${COMPOSE_PROJECT_NAME}-app:local" python - <<'PY'
+          from urllib.request import Request, urlopen
+          url = "http://solarweather-ci-web:8000/history/"
+          with urlopen(Request(url, headers={"Host": "solarweather.test"}), timeout=10) as response:
+              assert response.status == 200 and b"2021-06-17" in response.read()
+          PY
       - name: Remove CI containers and volumes
         if: always()
-        run: docker compose down --volumes
+        run: |
+          docker compose -f compose.yaml -f compose.proxy.yaml down --volumes
+          if docker network inspect "$SOLARWEATHER_PROXY_NETWORK" >/dev/null 2>&1; then
+            docker network rm "$SOLARWEATHER_PROXY_NETWORK"
+          fi

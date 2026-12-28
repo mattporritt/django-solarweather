@@ -2,6 +2,8 @@
 
 Use Docker with BuildKit and the Compose plugin supporting `up --wait`. Run these commands from the project root. The first build downloads Python, Node and PostgreSQL images and locked dependencies. Local Python and Node installations are unnecessary.
 
+On a [shared Docker host](shared-host.md), choose the project name, network and reverse proxy configuration first. The proxy override is optional.
+
 ## Start a new installation
 
 ```sh
@@ -17,7 +19,7 @@ Open [the weather dashboard](http://127.0.0.1:8000/) or [the solar dashboard](ht
 
 ### Check a disposable installation with example data
 
-Only load fixtures into an empty, disposable project. They have fixed IDs and historical timestamps. For example, use another Compose project and host port to keep trial data separate from a real installation.
+Use a fresh checkout with the default Compose file for this example. Only load fixtures into an empty, disposable project. They have fixed IDs and historical timestamps. For example, use another Compose project and host port to keep trial data separate from a real installation.
 
 ```sh
 WEB_PORT=18000 docker compose -p solarweather-demo up -d --build --wait
