@@ -201,7 +201,8 @@ def ingest(domain, alias, channels, sample, received_at):
     if domain == 'weather':
         metadata = sample.metadata or {}
         for name, value in metadata.items():
-            if name in ('software_type', 'action') and isinstance(value, str) and len(value) <= 100:
+            if (name in ('software_type', 'action') and isinstance(value, str)
+                    and len(value) <= 100 and '\x00' not in value):
                 values[name] = value
             elif name in ('real_time', 'radio_freq') and type(value) is int and 0 <= value <= 2147483647:
                 values[name] = value

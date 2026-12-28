@@ -78,6 +78,20 @@ class ObservationEntryPointTests(TestCase):
         self.assertIsNone(live['pressure']['latest'])
         self.assertEqual(older_day['outdoor_temp']['latest'], 15.556)
 
+    def test_weather_rejects_nul_in_protocol_metadata_before_database_access(self):
+        initial_count = WeatherData.objects.count()
+        for second, field in enumerate(('softwaretype', 'action')):
+            with self.subTest(field=field):
+                payload = {
+                    'dateutc': f'2024-02-16 00:00:{second:02d}',
+                    'tempf': '68',
+                    field: 'station\x00test',
+                }
+                with self.assertNumQueries(0):
+                    response = self.client.get(WEATHER_URL, payload)
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(WeatherData.objects.count(), initial_count)
+
     @override_settings(
         WEATHER_ADAPTER='system.test.test_observations.FakeWeather', WEATHER_SOURCE_ID='weather-fixture',
         SOLAR_ADAPTER='system.test.test_observations.FakeSolar', SOLAR_SOURCE_ID='solar-fixture',
