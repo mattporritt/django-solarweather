@@ -1,12 +1,35 @@
 """Read Fronius Solar API inverter and optional meter measurements."""
 
 from datetime import datetime
-from urllib.parse import urlsplit
+from ipaddress import IPv4Address, IPv6Address
+import re
 
 from django.conf import settings
 import requests
 
 from system.observations import AdapterUnavailable, InvalidObservation, Sample, SOLAR_CHANNELS, validate_measurements
+
+
+HOST_AND_PORT = re.compile(r'(\[[0-9a-fA-F:.]+\]|[a-zA-Z0-9.-]+)(?::([0-9]{1,5}))?')
+DNS_LABEL = re.compile(r'[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?')
+
+
+def validate_address(address):
+    match = HOST_AND_PORT.fullmatch(address)
+    if match is None:
+        raise ValueError
+    host, port = match.groups()
+    if port is not None and not 1 <= int(port) <= 65535:
+        raise ValueError
+    if host.startswith('['):
+        IPv6Address(host[1:-1])
+        return
+
+    hostname = host.removesuffix('.')
+    if re.fullmatch(r'[0-9.]+', hostname):
+        IPv4Address(hostname)
+    elif len(hostname) > 253 or not all(DNS_LABEL.fullmatch(label) for label in hostname.split('.')):
+        raise ValueError
 
 
 class FroniusAdapter:
@@ -39,14 +62,7 @@ class FroniusAdapter:
             raise AdapterUnavailable('Set SOLAR_API to enable Fronius polling.')
         host = settings.SOLAR_API
         try:
-            address = urlsplit(f'//{host}')
-            if (
-                not address.hostname
-                or any(char.isspace() or char in '/?#@' for char in host)
-                or host.endswith(':')
-                or address.port == 0
-            ):
-                raise ValueError
+            validate_address(host)
         except ValueError as exc:
             raise AdapterUnavailable('Set SOLAR_API to a hostname or IP address with an optional port.') from exc
         self.base_url = f'http://{host}/solar_api/v1'

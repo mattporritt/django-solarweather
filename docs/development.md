@@ -59,6 +59,17 @@ Run tests against a dedicated development instance. The standard `manage.py test
 
 Use the current `django-postgres-extra` 2.x pin with Django 5.2. Version 3.0.1 automatically changes partitioned model primary keys, triggering `fields.E100` on both existing ID fields. Check migrations and fixture loading before changing that pin.
 
+## Browser and benchmark smoke checks
+
+After building and collecting the static files, put PostgreSQL's server binaries (`initdb` and `pg_ctl`) on `PATH`. With Google Chrome installed and the development Python environment active, run these commands from a checkout without `solarweather/settings_local.py`.
+
+```sh
+BROWSER_CHANNEL=chrome node tests/browser/modes.mjs
+python -m benchmarks.dashboard --days 1 --clients 1 --repeats 1 --check-responses
+```
+
+Both commands create private PostgreSQL clusters under `_smoke_test/`. The browser check uses a weather fixture, a loopback Fronius simulator and the real scheduler. It checks the live and dated single-source views, empty and setup views, and recovery after the simulated inverter restarts. The browser check prints its log directory. If Python is outside your active environment, set `PYTHON` to its executable.
+
 ## Run locally
 
 To inspect history on an **empty, disposable** development database, load the two fixtures once. They contain historical readings. Enable both dashboards for the demo using the placeholder below and leave polling stopped.

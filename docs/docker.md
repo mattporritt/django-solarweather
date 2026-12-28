@@ -44,7 +44,7 @@ docker compose -p solarweather-demo exec web python manage.py loaddata weatherda
 
 Use [weather history](http://127.0.0.1:18000/history/) for 17 June 2021 and [solar history](http://127.0.0.1:18000/solar/history/) for 17 September 2021. Remove the demo containers with `docker compose -p solarweather-demo down`. The demo volumes remain for future runs.
 
-To exercise the modes in a browser, switch the disposable stack through the table above. Use the placeholder `SOLAR_API=inverter.invalid` and omit the solar profile for history-only checks. Reload `/` after each change and check the navigation and date selectors. In DevTools, confirm only the dashboard's own JSON request is sent and that the setup page sends no dashboard request. For an outage simulation, point the solar scheduler at a local Fronius stub that serves a zero-watt reading timestamped at least five minutes ago, then stop the stub. Send a current legacy weather upload and confirm weather stays current while solar shows the stale time and zero watts. Restart the stub with a fresh inverter timestamp and refresh the solar page after the next poll.
+Use the [browser smoke check](development.md#browser-and-benchmark-smoke-checks) to repeat the mode matrix and the simulated outage and recovery through the same scheduler.
 
 The mode change adds no database migration. For rollback, restore the previous application revision and source environment and recreate the affected services using the same volumes.
 
@@ -65,7 +65,7 @@ Web and database services each default to one CPU and 512 MiB, with two web work
 
 ## Optional Fronius polling
 
-Use the solar profile for a pull adapter. For the legacy Fronius API, set `SOLAR_API` to a reachable hostname or address, optionally followed by a port, without an HTTP scheme or path. Stop any earlier cron collector before starting this one.
+Use the solar profile for a pull adapter. For the legacy Fronius API, set `SOLAR_API` to a reachable hostname, IPv4 address or bracketed IPv6 address, optionally followed by a port. Use the address alone, such as `[2001:db8::1]:8080`. Stop any earlier cron collector before starting this one.
 
 ```sh
 docker compose --profile solar up -d --build --wait

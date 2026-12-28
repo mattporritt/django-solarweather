@@ -16,10 +16,15 @@ from system.test.test_observations import FakeSolar, OBSERVED, WEATHER_URL
 FAKE_SOLAR = 'system.test.test_observations.FakeSolar'
 
 
+class SolarWithoutChannels:
+    domain = 'solar'
+    transport = 'pull'
+
+
 class InstallationModeTests(TestCase):
     fixtures = ['weatherdata.json']
 
-    @override_settings(SOLAR_ADAPTER='', SOLAR_API='unused.invalid', SOLAR_SOURCE_ID='ignored alias')
+    @override_settings(SOLAR_ADAPTER='', SOLAR_API='invalid\\host', SOLAR_SOURCE_ID='ignored alias')
     def test_weather_only(self):
         self.assertContains(self.client.get('/'), 'aria-label="Weather"')
         self.assertNotContains(self.client.get('/'), 'href="/solar/')
@@ -82,10 +87,44 @@ class InstallationModeTests(TestCase):
 
     @override_settings(SOLAR_ADAPTER='solar.adapters.FroniusAdapter')
     def test_invalid_fronius_address(self):
-        for host in ('http://inverter.invalid', 'inverter.invalid/path', 'inverter.invalid:65536'):
-            with self.subTest(host=host), self.settings(SOLAR_API=host):
+        for host in (
+            'http://inverter.invalid', 'inverter.invalid/path', 'inverter.invalid\\path',
+            'invalid..host', 'invalid_host', '-invalid.host', '300.0.0.1', '[::g]', '[::1]suffix',
+            '::1', 'inverter.invalid:', 'inverter.invalid:0', 'inverter.invalid:65536',
+            'inverter.invalid%2fpath', 'inverter.invalid\n',
+        ):
+            with self.subTest(host=host), self.settings(SOLAR_API=host), patch('requests.get') as device:
                 with self.assertRaisesMessage(CommandError, 'hostname or IP address'):
                     call_command('check', stdout=StringIO())
+                device.assert_not_called()
+
+    @override_settings(SOLAR_ADAPTER='solar.adapters.FroniusAdapter')
+    def test_valid_fronius_address(self):
+        for host in ('inverter', 'inverter.example.', '127.0.0.1:8080', '[::1]', '[2001:db8::1]:65535'):
+            with self.subTest(host=host), self.settings(SOLAR_API=host), patch('requests.get') as device:
+                call_command('check', stdout=StringIO())
+                device.assert_not_called()
+
+    @override_settings(SOLAR_ADAPTER='system.test.test_modes.SolarWithoutChannels')
+    def test_enabled_adapter_requires_channel_metadata(self):
+        with patch('requests.get') as device:
+            with self.assertRaisesMessage(CommandError, 'nonempty mapping of channels to units'):
+                call_command('check', stdout=StringIO())
+            device.assert_not_called()
+
+    @override_settings(SOLAR_ADAPTER=FAKE_SOLAR)
+    def test_rejects_invalid_channel_mappings(self):
+        for channels, message in (
+            ({}, 'nonempty mapping'),
+            (['inverter_ac_power'], 'nonempty mapping'),
+            ({'inverter_ac_power': 'kW'}, 'Unsupported channel or unit'),
+            ({'outdoor_temp': '°C'}, 'Unsupported channel or unit'),
+        ):
+            with self.subTest(channels=channels), patch.object(FakeSolar, 'channels', channels):
+                with patch.object(FakeSolar, 'read') as read:
+                    with self.assertRaisesMessage(CommandError, message):
+                        call_command('check', stdout=StringIO())
+                    read.assert_not_called()
 
     @override_settings(SOLAR_ADAPTER=FAKE_SOLAR, SOLAR_API='')
     def test_combined_outage_and_recovery(self):

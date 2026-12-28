@@ -132,10 +132,16 @@ def collect(domain, transport, payload=None):
     return ingest(domain, alias, adapter.channels, sample, received_at)
 
 
-def validate_measurements(sample, channels, schema):
+def validate_channels(channels, schema):
+    if not isinstance(channels, Mapping) or not channels:
+        raise InvalidObservation('Adapter must declare a nonempty mapping of channels to units.')
     for name, unit in channels.items():
         if name not in schema or schema[name].unit != unit:
             raise InvalidObservation(f'Unsupported channel or unit for {name}.')
+
+
+def validate_measurements(sample, channels, schema):
+    validate_channels(channels, schema)
     if not isinstance(sample.measurements, Mapping) or sample.measurements.keys() - channels.keys():
         raise InvalidObservation('Sample contains undeclared channels.')
 
