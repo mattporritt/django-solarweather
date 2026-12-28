@@ -1,0 +1,13 @@
+{% extends "solarweather/base.html" %}
+
+{% block title %}Set up SolarWeather{% endblock %}
+
+{% block content %}
+    <h1>Set up SolarWeather</h1>
+    <p>Enable a source in your environment and restart SolarWeather.</p>
+    <ul>
+        <li>For a legacy weather station, set <code>WEATHER_ADAPTER=weather.adapters.LegacyWeatherAdapter</code>.</li>
+        <li>For a Fronius inverter, set <code>SOLAR_ADAPTER=solar.adapters.FroniusAdapter</code> and set
+            <code>SOLAR_API</code> to the inverter host. In Docker Compose, start with <code>--profile solar</code>.</li>
+    </ul>
+{% endblock %}

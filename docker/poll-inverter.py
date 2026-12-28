@@ -6,11 +6,8 @@ import time
 
 
 def main():
-    adapter = os.environ.get("SOLAR_ADAPTER", "solar.adapters.FroniusAdapter")
-    if not adapter:
-        sys.exit("Set SOLAR_ADAPTER before enabling the solar profile.")
-    if adapter == "solar.adapters.FroniusAdapter" and not os.environ.get("SOLAR_API"):
-        sys.exit("Set SOLAR_API before enabling the solar profile.")
+    if not os.environ.get("SOLAR_ADAPTER"):
+        return
     interval = int(os.environ.get("POLL_SECONDS", "20"))
     if interval <= 0:
         sys.exit("POLL_SECONDS must be positive.")

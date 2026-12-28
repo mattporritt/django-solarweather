@@ -27,9 +27,9 @@ x-app: &app
     POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     WEB_CONCURRENCY: ${WEB_CONCURRENCY:-2}
     WEATHER_ADAPTER: ${WEATHER_ADAPTER-weather.adapters.LegacyWeatherAdapter}
-    WEATHER_SOURCE_ID: ${WEATHER_SOURCE_ID:-legacy-weather}
-    SOLAR_ADAPTER: ${SOLAR_ADAPTER-solar.adapters.FroniusAdapter}
-    SOLAR_SOURCE_ID: ${SOLAR_SOURCE_ID:-legacy-fronius}
+    WEATHER_SOURCE_ID: ${WEATHER_SOURCE_ID-legacy-weather}
+    SOLAR_ADAPTER: ${SOLAR_ADAPTER-${SOLAR_API:+solar.adapters.FroniusAdapter}}
+    SOLAR_SOURCE_ID: ${SOLAR_SOURCE_ID-legacy-fronius}
     SOLAR_API: ${SOLAR_API:-}
     POLL_SECONDS: ${POLL_SECONDS:-20}
   depends_on:
@@ -62,7 +62,7 @@ services:
 
   migrate:
     <<: *app
-    command: ["python", "manage.py", "migrate", "--noinput"]
+    command: ["/bin/sh", "-c", "python manage.py check && exec python manage.py migrate --noinput"]
     depends_on:
       db:
         condition: service_healthy

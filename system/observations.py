@@ -101,16 +101,28 @@ def readings(domain):
     return model.objects.filter(source_id=source_id(domain))
 
 
-def collect(domain, transport, payload=None):
-    """Resolve the configured source and pass its normalized sample to storage."""
-    path = getattr(settings, f'{domain.upper()}_ADAPTER')
+def adapter_path(domain):
+    return getattr(settings, f'{domain.upper()}_ADAPTER')
+
+
+def adapter_class(domain):
+    path = adapter_path(domain)
     if not path:
         raise AdapterUnavailable('Source is disabled.')
-    alias = source_id(domain)
-    adapter = import_string(path)()
-    if adapter.domain != domain or adapter.transport != transport:
+    adapter = import_string(path)
+    if adapter.domain != domain or adapter.transport not in ('push', 'pull'):
+        raise AdapterUnavailable('Adapter has an invalid domain or transport.')
+    return adapter
+
+
+def collect(domain, transport, payload=None):
+    """Resolve the configured source and pass its normalized sample to storage."""
+    configured_adapter = adapter_class(domain)
+    if configured_adapter.transport != transport:
         raise AdapterUnavailable('Source does not support this collection method.')
 
+    alias = source_id(domain)
+    adapter = configured_adapter()
     received_at = now()
     if transport == 'push':
         sample = adapter.read(payload)

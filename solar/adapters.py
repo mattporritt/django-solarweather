@@ -1,6 +1,7 @@
 """Read Fronius Solar API inverter and optional meter measurements."""
 
 from datetime import datetime
+from urllib.parse import urlsplit
 
 from django.conf import settings
 import requests
@@ -36,7 +37,19 @@ class FroniusAdapter:
     def __init__(self):
         if not settings.SOLAR_API:
             raise AdapterUnavailable('Set SOLAR_API to enable Fronius polling.')
-        self.base_url = f'http://{settings.SOLAR_API}/solar_api/v1'
+        host = settings.SOLAR_API
+        try:
+            address = urlsplit(f'//{host}')
+            if (
+                not address.hostname
+                or any(char.isspace() or char in '/?#@' for char in host)
+                or host.endswith(':')
+                or address.port == 0
+            ):
+                raise ValueError
+        except ValueError as exc:
+            raise AdapterUnavailable('Set SOLAR_API to a hostname or IP address with an optional port.') from exc
+        self.base_url = f'http://{host}/solar_api/v1'
 
     def _request(self, endpoint, params):
         url = f'{self.base_url}/{endpoint}.cgi'

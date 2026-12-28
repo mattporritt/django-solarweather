@@ -38,7 +38,7 @@ Use a stable private secret for a persistent installation. Django reads environm
 | `POSTGRES_DB`, `POSTGRES_USER` | Both default to `solarweather` |
 | `POSTGRES_PASSWORD`, `POSTGRES_HOST`, `POSTGRES_PORT` | Empty password, loopback and port 5432 by default |
 | `CACHE_DIR` | Writable application cache directory, defaults to `.cache` in the project root |
-| `SOLAR_API` | Optional Fronius host without a URL scheme. Leave blank for local fixture tests. |
+| `SOLAR_API` | Optional Fronius host without a URL scheme. Set to `inverter.invalid` for a two-dashboard fixture demo without polling. |
 
 See the [device adapter guide](device-adapters.md) for independently configured sources, partial readings and upgrade verification.
 
@@ -61,9 +61,11 @@ Use the current `django-postgres-extra` 2.x pin with Django 5.2. Version 3.0.1 a
 
 ## Run locally
 
-To inspect history on an **empty, disposable** development database, load the two fixtures once. They contain historical readings and do not provide a live feed.
+To inspect history on an **empty, disposable** development database, load the two fixtures once. They contain historical readings. Enable both dashboards for the demo using the placeholder below and leave polling stopped.
 
 ```sh
+export SOLAR_API=inverter.invalid
+python manage.py check
 python manage.py loaddata weatherdata solardata
 gunicorn --bind 127.0.0.1:8000 solarweather.wsgi:application
 ```

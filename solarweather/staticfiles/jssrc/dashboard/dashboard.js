@@ -24,7 +24,7 @@
 
 'use strict';
 
-import {reading, updateCharts} from './measurements.js';
+import {reading, revealCards, updateCharts, updateObservationStatus} from './measurements.js';
 
 import {setup} from './controls.js';
 import {setupHistory} from './history.js';
@@ -113,36 +113,7 @@ const windDegrees = [
  * @param {Object} data The raw data to use to update dashboard.
  */
 const updateDashboard = (data) => {
-    // Parent card elements.
-    const indoorTempCard = document.getElementById('dashboard-indoor-temp-card');
-    const indoorTempSpinner = indoorTempCard.querySelector('.loading-spinner');
-    const indoorTempOverlay = indoorTempCard.querySelector('.overlay');
-    const indoorTempBlur = indoorTempCard.querySelectorAll('.blur');
-
-    const outdoorTempCard = document.getElementById('dashboard-outdoor-temp-card');
-    const outdoorTempSpinner = outdoorTempCard.querySelector('.loading-spinner');
-    const outdoorTempOverlay = outdoorTempCard.querySelector('.overlay');
-    const outdoorTempBlur = outdoorTempCard.querySelectorAll('.blur');
-
-    const humidityCard = document.getElementById('dashboard-humidity-card');
-    const humiditySpinner = humidityCard.querySelector('.loading-spinner');
-    const humidityOverlay = humidityCard.querySelector('.overlay');
-    const humidityBlur = humidityCard.querySelectorAll('.blur');
-
-    const rainCard = document.getElementById('dashboard-rain-card');
-    const rainSpinner = rainCard.querySelector('.loading-spinner');
-    const rainOverlay = rainCard.querySelector('.overlay');
-    const rainBlur = rainCard.querySelectorAll('.blur');
-
-    const pressureCard = document.getElementById('dashboard-pressure-card');
-    const pressureSpinner = pressureCard.querySelector('.loading-spinner');
-    const pressureOverlay = pressureCard.querySelector('.overlay');
-    const pressureBlur = pressureCard.querySelectorAll('.blur');
-
-    const windCard = document.getElementById('dashboard-wind-card');
-    const windSpinner = windCard.querySelector('.loading-spinner');
-    const windOverlay = windCard.querySelector('.overlay');
-    const windBlur = windCard.querySelectorAll('.blur');
+    updateObservationStatus('observation-status', data.observation);
 
     // Individual elements that we will set.
     const indoorTempNow = document.getElementById('indoor-temp-now');
@@ -177,25 +148,22 @@ const updateDashboard = (data) => {
     const windDayMax = document.getElementById('wind-day-max');
     const windGust = document.getElementById('wind-gust');
 
-    const hasData = data.indoor_temp.daily_trend.length > 0;
-    const extrema = (value, places) => hasData ? reading(value, places) : '—';
-
     indoorTempNow.textContent = reading(data.indoor_temp.latest);
     indoorTempNowFeelsLike.textContent = reading(data.indoor_feels_temp.latest);
-    indoorTempDayMin.textContent = extrema(data.indoor_temp.daily_min);
-    indoorTempDayMax.textContent = extrema(data.indoor_temp.daily_max);
+    indoorTempDayMin.textContent = reading(data.indoor_temp.daily_min);
+    indoorTempDayMax.textContent = reading(data.indoor_temp.daily_max);
 
     outdoorTempNow.textContent = reading(data.outdoor_temp.latest);
     outdoorTempNowFeelsLike.textContent = reading(data.outdoor_feels_temp.latest);
-    outdoorTempDayMin.textContent = extrema(data.outdoor_temp.daily_min);
-    outdoorTempDayMax.textContent = extrema(data.outdoor_temp.daily_max);
+    outdoorTempDayMin.textContent = reading(data.outdoor_temp.daily_min);
+    outdoorTempDayMax.textContent = reading(data.outdoor_temp.daily_max);
 
     indoorHumidityNow.textContent = reading(data.indoor_humidity.latest, 0);
-    indoorHumidityDayMin.textContent = extrema(data.indoor_humidity.daily_min, 0);
-    indoorHumidityDayMax.textContent = extrema(data.indoor_humidity.daily_max, 0);
+    indoorHumidityDayMin.textContent = reading(data.indoor_humidity.daily_min, 0);
+    indoorHumidityDayMax.textContent = reading(data.indoor_humidity.daily_max, 0);
     outdoorHumidityNow.textContent = reading(data.outdoor_humidity.latest, 0);
-    outdoorHumidityDayMin.textContent = extrema(data.outdoor_humidity.daily_min, 0);
-    outdoorHumidityDayMax.textContent = extrema(data.outdoor_humidity.daily_max, 0);
+    outdoorHumidityDayMin.textContent = reading(data.outdoor_humidity.daily_min, 0);
+    outdoorHumidityDayMax.textContent = reading(data.outdoor_humidity.daily_max, 0);
 
     rainDay.textContent = reading(data.daily_rain.latest);
     rainRate.textContent = reading(data.rain.latest);
@@ -203,54 +171,19 @@ const updateDashboard = (data) => {
     rainMonth.textContent = reading(data.monthly_rain.latest);
 
     pressureNow.textContent = reading(data.pressure.latest, 2);
-    pressureDayMin.textContent = extrema(data.pressure.daily_min, 2);
-    pressureDayMax.textContent = extrema(data.pressure.daily_max, 2);
+    pressureDayMin.textContent = reading(data.pressure.daily_min, 2);
+    pressureDayMax.textContent = reading(data.pressure.daily_max, 2);
 
     windNow.textContent = reading(data.wind_speed.latest);
     const degrees = data.wind_direction.latest;
     windDir.textContent = Number.isFinite(degrees) ? windDegrees[Math.round(degrees / 45) % 8] : '—';
-    windDayMin.textContent = extrema(data.wind_speed.daily_min);
-    windDayMax.textContent = extrema(data.wind_speed.daily_max);
+    windDayMin.textContent = reading(data.wind_speed.daily_min);
+    windDayMax.textContent = reading(data.wind_speed.daily_max);
     windGust.textContent = reading(data.wind_gust.latest);
 
     updateCharts(weatherCharts, data);
 
-    // Remove the blur effect etc.
-    indoorTempSpinner.style.display = 'none';
-    indoorTempOverlay.style.display = 'none';
-    indoorTempBlur.forEach((BlurredItem) =>{
-        BlurredItem.classList.remove('blur');
-    });
-
-    outdoorTempSpinner.style.display = 'none';
-    outdoorTempOverlay.style.display = 'none';
-    outdoorTempBlur.forEach((BlurredItem) =>{
-        BlurredItem.classList.remove('blur');
-    });
-
-    humiditySpinner.style.display = 'none';
-    humidityOverlay.style.display = 'none';
-    humidityBlur.forEach((BlurredItem) =>{
-        BlurredItem.classList.remove('blur');
-    });
-
-    rainSpinner.style.display = 'none';
-    rainOverlay.style.display = 'none';
-    rainBlur.forEach((BlurredItem) =>{
-        BlurredItem.classList.remove('blur');
-    });
-
-    pressureSpinner.style.display = 'none';
-    pressureOverlay.style.display = 'none';
-    pressureBlur.forEach((BlurredItem) =>{
-        BlurredItem.classList.remove('blur');
-    });
-
-    windSpinner.style.display = 'none';
-    windOverlay.style.display = 'none';
-    windBlur.forEach((BlurredItem) =>{
-        BlurredItem.classList.remove('blur');
-    });
+    revealCards();
 };
 
 /**

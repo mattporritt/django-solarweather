@@ -5,43 +5,11 @@
 {% block title %}SolarWeather {% endblock %}
 
 {% block header %}
-    <nav class="navbar navbar-expand-lg sw-nav">
-        <div class="container-fluid">
-            <div class="navbar-brand">
-                <span class="nav-link dropdown-toggle"id="navbarDropdown" role="button" data-bs-toggle="dropdown" aria-expanded="false">
-                    <img class="header-logo" src="{% static "images/weather.png" %}" />
-                    <span class="ms-2 d-none d-md-inline">SolarWeather</span>
-                </span>
-                <ul class="dropdown-menu dropdown-menu-dark" aria-labelledby="navbarDropdown">
-                    <li><h6 class="dropdown-header">Weather</h6></li>
-                    <li><a class="dropdown-item active" href="/">Overview</a></li>
-                    <li><a class="dropdown-item" href="/history/">History</a></li>
-                    <li><hr class="dropdown-divider"></li>
-                    <li><h6 class="dropdown-header">Solar</h6></li>
-                    <li><a class="dropdown-item" href="/solar/">Overview</a></li>
-                    <li><a class="dropdown-item" href="/solar/history/">History</a></li>
-                </ul>
-            </div>
-            <ul class="navbar-nav sw-nav-center">
-                <li class="nav-item">
-                    <a class="nav-link active" aria-current="page" href="/">
-                        <i class="fa fa-temperature-low me-3 me-md-0"></i>&nbsp;
-                        <span class="d-none d-md-inline">Weather</span>
-                    </a>
-                </li>
-                <li class="nav-item">
-                    <a class="nav-link" href="/solar/">
-                        <span class="ms-2 d-none d-md-inline">Solar</span>
-                        &nbsp;<i class="fas fa-sun"></i>
-                    </a>
-                </li>
-            </ul>
-            {% include "system/refresh-controls.html" %}
-        </div>
-    </nav>
+    {% include "system/dashboard-nav.html" %}
 {% endblock %}
 
 {% block content %}
+    <p id="observation-status" role="status"></p>
     <div class="row">
         <div class="col-lg-6 mb-1 mb-md-2 p-1">
             {% include "system/card-indoor-temp.html" %}

@@ -24,7 +24,7 @@
 
 'use strict';
 
-import {reading, updateCharts} from './measurements.js';
+import {reading, revealCards, updateCharts} from './measurements.js';
 
 import {setupHistory} from './history.js';
 
@@ -129,85 +129,30 @@ let Chart;
  * @param {Object} data The raw data to use to update dashboard.
  */
 const updateDashboard = (data) => {
-    // Parent card elements.
-    const peakUsageCard = document.getElementById('dashboard-peak-usage-card');
-    const peakUsageSpinner = peakUsageCard.querySelector('.loading-spinner');
-    const peakUsageOverlay = peakUsageCard.querySelector('.overlay');
-    const peakUsageBlur = peakUsageCard.querySelectorAll('.blur');
-
-    const dailyPowerCard = document.getElementById('dashboard-daily-power-card');
-    const dailyPowerSpinner = dailyPowerCard.querySelector('.loading-spinner');
-    const dailyPowerOverlay = dailyPowerCard.querySelector('.overlay');
-    const dailyPowerBlur = dailyPowerCard.querySelectorAll('.blur');
-
-    const energyBalanceCard = document.getElementById('dashboard-energy-balance-card');
-    const energyBalanceSpinner = energyBalanceCard.querySelector('.loading-spinner');
-    const energyBalanceOverlay = energyBalanceCard.querySelector('.overlay');
-    const energyBalanceBlur = energyBalanceCard.querySelectorAll('.blur');
-
-    const solarGenerationCard = document.getElementById('dashboard-solar-generation-card');
-    const solarGenerationSpinner = solarGenerationCard.querySelector('.loading-spinner');
-    const solarGenerationOverlay = solarGenerationCard.querySelector('.overlay');
-    const solarGenerationBlur = solarGenerationCard.querySelectorAll('.blur');
-
-    // Individual elements that we will set.
-    const peakUsageNow = document.getElementById('peak-usage-now');
-    const peakUsageFromSolar = document.getElementById('peak-usage-from-solar');
-    const peakUsageFromGrid = document.getElementById('peak-usage-from-grid');
-
-    const generatedDay = document.getElementById('generated-day');
-    const generatedWeek = document.getElementById('generated-week');
-    const generatedMonth = document.getElementById('generated-month');
-    const usedDay = document.getElementById('used-day');
-    const usedWeek = document.getElementById('used-week');
-    const usedMonth = document.getElementById('used-month');
-
-    const energyBalanceSurplus = document.getElementById('energy-balance-surplus');
-
-    const solarGenerationTotal = document.getElementById('solar-generation-total');
-
+    const setReading = (id, value, places = 3, divisor = 1000) => {
+        const element = document.getElementById(id);
+        if (element) {
+            element.textContent = reading(value, places, divisor);
+        }
+    };
     const generated = data.inverter_ac_power;
     const used = data.power_consumption;
-    peakUsageNow.textContent = reading(used.daily_max, 3, 1000);
-    peakUsageFromSolar.textContent = reading(generated.daily_max, 3, 1000);
-    peakUsageFromGrid.textContent = reading(data.grid_power_usage_real.daily_max, 3, 1000);
 
-    generatedDay.textContent = reading(generated.day, 3, 1000);
-    generatedWeek.textContent = reading(generated.week, 1, 1000);
-    generatedMonth.textContent = reading(generated.month, 1, 1000);
-    usedDay.textContent = reading(used.day, 3, 1000);
-    usedWeek.textContent = reading(used.week, 1, 1000);
-    usedMonth.textContent = reading(used.month, 1, 1000);
+    setReading('peak-usage-now', used.daily_max);
+    setReading('peak-usage-from-solar', generated.daily_max);
+    setReading('peak-usage-from-grid', data.grid_power_usage_real.daily_max);
 
-    energyBalanceSurplus.textContent = reading(data.energy_balance.day, 3, 1000);
-    solarGenerationTotal.textContent = generatedDay.textContent;
+    setReading('generated-day', generated.day);
+    setReading('generated-week', generated.week, 1);
+    setReading('generated-month', generated.month, 1);
+    setReading('used-day', used.day);
+    setReading('used-week', used.week, 1);
+    setReading('used-month', used.month, 1);
+    setReading('energy-balance-surplus', data.energy_balance.day);
+    setReading('solar-generation-total', generated.day);
 
     updateCharts(solarCharts, data);
-
-    // Remove the blur effect etc.
-    peakUsageSpinner.style.display = 'none';
-    peakUsageOverlay.style.display = 'none';
-    peakUsageBlur.forEach((BlurredItem) =>{
-        BlurredItem.classList.remove('blur');
-    });
-
-    dailyPowerSpinner.style.display = 'none';
-    dailyPowerOverlay.style.display = 'none';
-    dailyPowerBlur.forEach((BlurredItem) =>{
-        BlurredItem.classList.remove('blur');
-    });
-
-    energyBalanceSpinner.style.display = 'none';
-    energyBalanceOverlay.style.display = 'none';
-    energyBalanceBlur.forEach((BlurredItem) =>{
-        BlurredItem.classList.remove('blur');
-    });
-
-    solarGenerationSpinner.style.display = 'none';
-    solarGenerationOverlay.style.display = 'none';
-    solarGenerationBlur.forEach((BlurredItem) =>{
-        BlurredItem.classList.remove('blur');
-    });
+    revealCards();
 };
 
 /**
@@ -223,14 +168,11 @@ export const init = (chart) => {
     Chart = chart;
 
     // Set up the initial charts.
-    for (const chartName in solarCharts) {
-        if ({}.hasOwnProperty.call(solarCharts, chartName)) {
-            const chartConfigObj = new SolarChartConfig(
-                solarCharts[chartName].type, solarCharts[chartName].suggestedMinVal, solarCharts[chartName].suggestedMaxVal);
-            solarCharts[chartName].chartObj = new Chart(
-                document.getElementById(solarCharts[chartName].id),
-                chartConfigObj.config
-            );
+    for (const chart of Object.values(solarCharts)) {
+        const canvas = document.getElementById(chart.id);
+        if (canvas) {
+            const config = new SolarChartConfig(chart.type, chart.suggestedMinVal, chart.suggestedMaxVal);
+            chart.chartObj = new Chart(canvas, config.config);
         }
     }
 

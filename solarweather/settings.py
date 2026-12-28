@@ -17,7 +17,7 @@ USE_TZ = True
 SOLAR_API = os.getenv('SOLAR_API', '')
 WEATHER_ADAPTER = os.getenv('WEATHER_ADAPTER', 'weather.adapters.LegacyWeatherAdapter')
 WEATHER_SOURCE_ID = os.getenv('WEATHER_SOURCE_ID', 'legacy-weather')
-SOLAR_ADAPTER = os.getenv('SOLAR_ADAPTER', 'solar.adapters.FroniusAdapter')
+SOLAR_ADAPTER = os.getenv('SOLAR_ADAPTER')
 SOLAR_SOURCE_ID = os.getenv('SOLAR_SOURCE_ID', 'legacy-fronius')
 
 DATABASES = {
@@ -121,6 +121,9 @@ LOGGING = {
 # Existing installations may still provide local overrides outside version control.
 if (BASE_DIR / 'solarweather/settings_local.py').is_file():
     from .settings_local import *  # noqa: F401,F403
+
+if SOLAR_ADAPTER is None:
+    SOLAR_ADAPTER = 'solar.adapters.FroniusAdapter' if SOLAR_API else ''
 
 if not SECRET_KEY:
     raise ImproperlyConfigured('Set DJANGO_SECRET_KEY before running SolarWeather.')
