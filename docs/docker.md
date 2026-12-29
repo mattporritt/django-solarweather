@@ -15,6 +15,8 @@ curl -fsS http://127.0.0.1:8000/healthz/
 
 The setup script requires OpenSSL and creates a private `.env` with three random secrets. It refuses to overwrite an existing file. Alternatively copy [the template](../.env.example), set permissions to 0600 and provide three distinct random secrets. Keep an encrypted copy with your backups. Anyone with Docker administrator access can read container environment values.
 
+**WS2910 status.** The [physical trial](device-discovery.md#physical-trial-results) used a standalone probe. The current image accepts legacy weather GET uploads. Wait for [#31](https://github.com/mattporritt/django-solarweather/issues/31) and [#12](https://github.com/mattporritt/django-solarweather/issues/12) before pointing a console at Compose. After [#14](https://github.com/mattporritt/django-solarweather/issues/14), follow [#32](https://github.com/mattporritt/django-solarweather/issues/32) for a local overnight check before [#22](https://github.com/mattporritt/django-solarweather/issues/22) on the shared host.
+
 Open [the weather dashboard](http://127.0.0.1:8000/). The default stack enables weather and starts with an empty database. The health endpoint confirms PostgreSQL connectivity. The dashboard shows a waiting message until the first observation arrives.
 
 ## Choose an installation mode

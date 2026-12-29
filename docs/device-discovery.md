@@ -6,9 +6,24 @@ These notes separate what the labels and manuals establish from what needs a liv
 
 The WS69 outdoor array reports to the WS2910 console. Configure the **console** to send data. The [WS2910 manual, sections 6 and 7](https://oss.ecowitt.net/uploads/20250408/WS2910%20PA0902776H10.pdf) documents a custom server option. Prefer that over DNS changes. The [console specification](https://shop.ecowitt.com/products/ws2910_c) suggests one-minute uploads. Measure the actual interval on the installed firmware.
 
-### Short local trial for [#5](https://github.com/mattporritt/django-solarweather/issues/5)
+### Physical trial results
 
-Use the [temporary receiver](../tools/ecowitt_probe.py) on the host, independently of Django and Docker. It accepts form-encoded HTTP POSTs at `/ecowitt` from one IPv4 address. It prints selected numeric observations and the UTC timestamp without saving requests. Unknown fields, station identifiers and passkeys are excluded. This is a hypothesis to test on the console. It is **not** a production ingestion endpoint.
+On 29 December 2026 the physical WS2910 sent six form-encoded HTTP POSTs to `/ecowitt` on the standalone probe at revision `75b9782`. This proved local delivery. Django, Docker and PostgreSQL were outside the trial.
+
+| Run | Observation times (UTC) | Inter-arrival times (s) | HTTP responses |
+| --- | --- | --- | --- |
+| Normal | 01:10:23, 01:11:23, 01:12:22 | 59.42, 59.43 | 200, 200, 200 |
+| Retry | 01:13:19, 01:14:19, 01:15:18 | 59.40, 59.37 | 503, 200, 200 |
+
+The probe accepted `application/x-www-form-urlencoded` and returned `success` on 200 or `retry trial` on 503. Both subsequent observations were newer. No replay appeared in 118.77 seconds. Later retry behaviour is unknown. The operator confirmed the initial outdoor temperature (31.8 °C), outdoor humidity (36%) and indoor temperature (25.2 °C).
+
+All six samples reported a 60-second interval and the same 22 retained keys. Expected units from field names and values are °F, % humidity, inHg, degrees, mph, W/m², UV index, inches per hour and inches for rain counters. The dry trial did not establish wet-weather rate or reset behaviour.
+
+Use the six sanitised rows in [#5](https://github.com/mattporritt/django-solarweather/issues/5) for [#31](https://github.com/mattporritt/django-solarweather/issues/31) storage and [#12](https://github.com/mattporritt/django-solarweather/issues/12) replay. No partial sample was observed. Label any simulated partial or reset cases explicitly. Firmware, available settings and restoration of the previous destination still need confirmation. Verify the application separately in [#32](https://github.com/mattporritt/django-solarweather/issues/32).
+
+### Repeat the local trial for [#5](https://github.com/mattporritt/django-solarweather/issues/5)
+
+Use the [temporary receiver](../tools/ecowitt_probe.py) on the host, independently of Django and Docker. It accepts form-encoded HTTP POSTs at `/ecowitt` from one IPv4 address. It prints selected numeric observations and the UTC timestamp without saving requests. Unknown fields, station identifiers and passkeys are excluded. The probe runs independently of the legacy GET handler and writes no observations to PostgreSQL.
 
 1. Record the installed console firmware version, available upload protocols and available interval settings. Save the current custom destination and enable state privately so you can restore them. Keep photos, identifiers and credentials out of GitHub. If a custom service is already active, schedule the trial so a temporary interruption is acceptable.
 2. Choose a host on the same trusted network. Limit access to the console. Run the following with the host and station addresses from your local network. A source address check is no substitute for network access control. Do not expose this HTTP service to the internet.
@@ -42,8 +57,6 @@ for observation in '00:10:00' '00:11:00' '00:10:00'; do
   sleep 1
 done
 ```
-
-**Hardware blocker.** This repository has synthetic loopback evidence. The physical WS2910 trial is pending operator access to the installed console. [#12](https://github.com/mattporritt/django-solarweather/issues/12) needs the verified payload, cadence and acknowledgement behaviour. The legacy GET handler at `/weatherstation/` expects the older station's fields.
 
 **Fallback if customised upload is unavailable.** Ecowitt lists the GW1100 as a supported device for its [local HTTP polling integration](https://github.com/Ecowitt/ha-ecowitt-iot#usage), and the [WS69 manual](https://oss.ecowitt.net/uploads/20250409/WS69250403.pdf#page=15) lists that gateway as a compatible receiver. Evaluate a region-matched GW1100 with the WS69 and read it over the LAN. This adds a gateway and a poller or bridge, and the gateway's indoor and pressure readings describe its own location. Check field coverage, sample timing and firmware compatibility before choosing it. Ecowitt lists the WS2910 for push uploads in its compatibility matrix.
 
