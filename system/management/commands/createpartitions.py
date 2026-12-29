@@ -22,7 +22,6 @@
 # @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
 # ==============================================================================
 
-from collections import Counter
 from datetime import datetime
 import re
 
@@ -87,26 +86,27 @@ def partitions(cursor, parent):
 
 def default_row_counts(cursor, default, tz):
     """Group default rows by the same boundaries PostgreSQL will route them to."""
+    cursor.execute(f'SELECT min(time_stamp), max(time_stamp) FROM ONLY {default}')
+    earliest, latest = cursor.fetchone()
+    if earliest is None:
+        return {}
+
+    month = month_at(earliest, tz)
+    last_month = month_at(latest, tz)
+    months = [month]
+    thresholds = []
+    while month < last_month:
+        month = shift_month(month)
+        months.append(month)
+        thresholds.append(month_bounds(month, tz)[0])
+
+    # Bucket zero is the earliest month. The remaining buckets start at
+    # the exact partition bounds, regardless of PostgreSQL's timezone data.
     cursor.execute(f"""
-        SELECT date_trunc('month', to_timestamp(time_stamp) AT TIME ZONE %s)::date,
-               count(*), max(time_stamp)
-        FROM ONLY {default} GROUP BY 1 ORDER BY 1
-    """, [tz.key])
-    counts = Counter()
-    for month, count, latest in cursor.fetchall():
-        following = shift_month(month)
-        _, rollback = midnight_boundary(following, tz)
-        if rollback and latest >= rollback[0]:
-            # Only the repeated part of the previous calendar month belongs
-            # to the next physical partition.
-            cursor.execute(f'SELECT count(*) FROM ONLY {default} WHERE time_stamp >= %s AND time_stamp < %s',
-                           rollback)
-            moved = cursor.fetchone()[0]
-            counts[following] += moved
-            count -= moved
-        if count:
-            counts[month] += count
-    return counts
+        SELECT width_bucket(time_stamp, %s::integer[]), count(*)
+        FROM ONLY {default} GROUP BY 1
+    """, [thresholds])
+    return {months[bucket]: count for bucket, count in cursor.fetchall()}
 
 
 def uncovered(ranges, start, end):

@@ -206,6 +206,38 @@ class PartitionTests(TransactionTestCase):
         self.run_command('--repair')
         self.assertEqual(self.run_command('--check').count('default rows=0'), 2)
 
+    def test_repair_when_database_and_site_timezone_rules_differ(self):
+        class SiteZone(ZoneInfo):
+            # Give PostgreSQL a different offset for the same reported zone.
+            @property
+            def key(self):
+                return 'Etc/GMT+5'
+
+        site_zone = SiteZone('Etc/GMT+4')
+        boundary = int(datetime(2026, 12, 1, 4, tzinfo=timezone.utc).timestamp())
+        rows = [self.add_reading(WeatherData, timestamp) for timestamp in (boundary - 1, boundary, boundary + 1800)]
+        original = list(WeatherData.objects.order_by('id').values())
+
+        with (
+            patch('system.management.commands.createpartitions.timezone.get_default_timezone', return_value=site_zone),
+            patch('system.management.commands.createpartitions.timezone.localdate', return_value=date(2027, 2, 1)),
+        ):
+            audit = self.run_command('--dry-run')
+            self.assertIn('default month 2026-11: 1 row(s)', audit)
+            self.assertIn('default month 2026-12: 2 row(s)', audit)
+            self.assertEqual(audit, self.run_command('--dry-run'))
+            self.assertIn('moved 3 row(s)', self.run_command('--repair'))
+            self.assertEqual(self.run_command('--check').count('default rows=0'), 2)
+
+        self.assertEqual(list(WeatherData.objects.order_by('id').values()), original)
+        with connection.cursor() as cursor:
+            cursor.execute('SELECT id, tableoid::regclass::text FROM weather_weatherdata ORDER BY id')
+            self.assertEqual(cursor.fetchall(), [
+                (rows[0].id, 'weather_weatherdata_2026_11'),
+                (rows[1].id, 'weather_weatherdata_2026_12'),
+                (rows[2].id, 'weather_weatherdata_2026_12'),
+            ])
+
     def test_unexpected_ddl_failure_rolls_back_both_tables(self):
         timestamp = period_bounds(date(2025, 12, 1), 'month', ZONE)[0]
         for model in MODELS:

@@ -53,7 +53,7 @@ The [WS2910 storage mapping](device-adapters.md#ws2910-storage-mapping) defines 
 
 The browser smoke check switches between an archived legacy rain amount, a measured zero rate and an unknown rate with a rate-capable adapter configured for the same source alias. This exercises the dated rain card across a station protocol change.
 
-For [#18](https://github.com/mattporritt/django-solarweather/issues/18), use `createpartitions --check` to surface default rows and missing upcoming ranges. The [maintenance guide](development.md#maintain-observation-partitions) describes how to interpret physical month counts at midnight rollbacks and how to repair the layout.
+For [#18](https://github.com/mattporritt/django-solarweather/issues/18), use `createpartitions --check` to surface default rows and missing upcoming ranges. The [maintenance guide](development.md#maintain-observation-partitions) explains how the audit uses the partition bounds to count rows across midnight rollbacks and differences in timezone data, and how to repair the layout.
 
 ## Evidence to leave
 
