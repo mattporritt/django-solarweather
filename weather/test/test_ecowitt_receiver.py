@@ -1,3 +1,4 @@
+from io import BytesIO
 from unittest.mock import patch
 from urllib.parse import urlencode
 
@@ -59,6 +60,17 @@ class EcowittReceiverTests(TestCase):
                 self.assertNotIn(PAYLOAD['stationtype'].encode(), response.content)
         response = self.client.get(URL)
         self.assertEqual((response.status_code, response.headers['Allow']), (405, 'POST'))
+        self.assertFalse(WeatherData.objects.exists())
+
+    def test_rejects_body_shorter_than_content_length(self):
+        # The bytes received form a valid observation, so only the length check can reject it.
+        body = urlencode(PAYLOAD).encode()
+        response = self.client.generic('POST', URL, **{
+            'CONTENT_TYPE': CONTENT_TYPE,
+            'CONTENT_LENGTH': str(len(body) + 1),
+            'wsgi.input': BytesIO(body),
+        })
+        self.assertEqual((response.status_code, response.content), (400, b'Invalid observation'))
         self.assertFalse(WeatherData.objects.exists())
 
     def test_configuration_selects_only_one_weather_protocol(self):

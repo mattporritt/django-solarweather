@@ -110,3 +110,5 @@ jobs:
           if docker network inspect "$SOLARWEATHER_PROXY_NETWORK" >/dev/null 2>&1; then
             docker network rm "$SOLARWEATHER_PROXY_NETWORK"
           fi
+      - name: Replay Ecowitt uploads in weather-only Compose
+        run: python3 tests/compose/ecowitt.py
