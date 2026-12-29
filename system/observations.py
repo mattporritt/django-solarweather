@@ -5,14 +5,15 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone as datetime_timezone
 import math
 import re
+from uuid import uuid4
 
 from django.conf import settings
-from django.core.cache import cache
 from django.db import transaction
 from django.utils.module_loading import import_string
 from django.utils.timezone import get_default_timezone, is_aware, now
 
 from solar.models import SolarData
+from system.models import SolarPeriodRevision
 from weather.models import WeatherData
 
 
@@ -170,11 +171,6 @@ def validate_measurements(sample, channels, schema):
     return values
 
 
-def period_cache_key(domain, kind, metric, *parts, alias=None):
-    prefix = ('observations', domain, alias if alias is not None else source_id(domain))
-    return '_'.join(map(str, (*prefix, kind, metric, *parts)))
-
-
 def solar_period_start(day, period):
     if period == 'week':
         return day - timedelta(days=(day.weekday() + 1) % 7)
@@ -185,28 +181,20 @@ def solar_period_start(day, period):
     return day
 
 
-def solar_totals_version_key(period, start, alias=None):
-    return period_cache_key('solar', 'energy_version', period, start, alias=alias)
-
-
-def _invalidate_periods(domain, alias, local_time):
-    year, month, day = local_time.year, local_time.month, local_time.day
-    periods = [(year,), (year, month), (year, month, day)]
-    if domain == 'weather':
-        metrics = ((kind, name) for kind in ('min', 'max') for name in WEATHER_CHANNELS)
-    else:
-        metrics = [('max', name) for name in SOLAR_CHANNELS]
-    keys = [
-        period_cache_key(domain, kind, metric, *period, alias=alias)
-        for kind, metric in metrics
-        for period in periods
-    ]
-    if domain == 'solar':
-        keys.extend(
-            solar_totals_version_key(period, solar_period_start(local_time.date(), period), alias)
+def _revise_solar_periods(alias, local_day):
+    # Publish revisions in the same commit as the observation. Cache readers
+    # in other processes see the change even if the cache backend is down.
+    revision = uuid4()
+    SolarPeriodRevision.objects.bulk_create(
+        [
+            SolarPeriodRevision(
+                source_id=alias, period=period, start=solar_period_start(local_day, period),
+                revision=revision,
+            )
             for period in ('day', 'week', 'month', 'year')
-        )
-    cache.delete_many(keys)
+        ],
+        update_conflicts=True, update_fields=('revision',), unique_fields=('source_id', 'period', 'start'),
+    )
 
 
 def ingest(domain, alias, channels, sample, received_at):
@@ -253,6 +241,6 @@ def ingest(domain, alias, channels, sample, received_at):
         row, created = matching.exclude(quality='legacy').get_or_create(
             source_id=alias, time_stamp=int(observed_at.timestamp()), defaults=values
         )
-        if created:
-            transaction.on_commit(lambda: _invalidate_periods(domain, alias, local_time), robust=True)
+        if created and domain == 'solar':
+            _revise_solar_periods(alias, local_time.date())
     return row, created

@@ -22,72 +22,27 @@
 # @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
 # ==============================================================================
 
-from django.core.management.base import BaseCommand, CommandError
 from django.core.cache import cache
-from weather.weatherdata import WeatherData
-from solar.solardata import SolarData
+from django.core.management.base import BaseCommand, CommandError
 from django.utils.timezone import localtime
-import time
+
+from solar.solardata import SolarData
+from system.observations import adapter_path
 
 
 class Command(BaseCommand):
-    help = 'Clears the application cache'
+    help = 'Clear the application cache and warm the enabled solar source’s current energy totals'
 
     def handle(self, *args, **options):
-        date_object = localtime()
-        time_obj = {
-            'year': date_object.year,
-            'month': date_object.month,
-            'day': date_object.day
-        }
+        try:
+            cache.clear()
+        except Exception as error:
+            raise CommandError('Could not clear the application cache.') from error
+        self.stdout.write('Cleared the application cache.')
 
-        # Clear caches.
-        cache.clear()
-        self.stdout.write(self.style.SUCCESS('Successfully cleared caches.'))
-
-        # Rebuild caches.
-        start = time.time()
-        self.stdout.write(self.style.SUCCESS('Rebuilding caches...'))
-        self.stdout.write('\n')
-
-        self.stdout.write(self.style.SUCCESS('Getting Weather data...'))
-        weather_start_time = time.time()
-        weather_data = WeatherData.get_data()
-        self.stdout.write(self.style.SUCCESS('Weather data fetched: {0:.1f} seconds'.format(time.time() - weather_start_time)))
-        self.stdout.write('\n')
-
-        self.stdout.write(self.style.SUCCESS('Setting Weather data cache...'))
-        weather_set_start_time = time.time()
-        for metric, value in weather_data.items():
-            WeatherData.set_max(metric, 'day', value['daily_max'], time_obj)
-            WeatherData.set_max(metric, 'month', value['monthly_max'], time_obj)
-            WeatherData.set_max(metric, 'year', value['yearly_max'], time_obj)
-
-            WeatherData.set_min(metric, 'day', value['daily_min'], time_obj)
-            WeatherData.set_min(metric, 'month', value['monthly_min'], time_obj)
-            WeatherData.set_min(metric, 'year', value['yearly_min'], time_obj)
-        self.stdout.write(self.style.SUCCESS('Weather cache set: {0:.1f} seconds'.format(time.time() - weather_set_start_time)))
-        self.stdout.write('\n')
-
-        self.stdout.write(self.style.SUCCESS('Getting Solar data...'))
-        solar_start_time = time.time()
-        SolarData.get_data()
-        self.stdout.write(self.style.SUCCESS('Solar data fetched: {0:.1f} seconds'.format(time.time() - solar_start_time)))
-        self.stdout.write('\n')
-
-        self.stdout.write(self.style.SUCCESS('Setting Solar data cache...'))
-        solar_set_start_time = time.time()
-        SolarData.get_period_energy('year', time_obj)
-        self.stdout.write(self.style.SUCCESS('Solar cache set: {0:.1f} seconds'.format(time.time() - solar_set_start_time)))
-        self.stdout.write('\n')
-
-        # Test cache values.
-        self.stdout.write(self.style.SUCCESS('Getting cached Weather data...'))
-        weather_start_time = time.time()
-        WeatherData.get_data()
-        self.stdout.write(self.style.SUCCESS('Weather data fetched: {0:.1f} seconds'.format(time.time() - weather_start_time)))
-
-        self.stdout.write(self.style.SUCCESS('Getting cached Solar data...'))
-        solar_start_time = time.time()
-        SolarData.get_data()
-        self.stdout.write(self.style.SUCCESS('Solar data fetched: {0:.1f} seconds'.format(time.time() - solar_start_time)))
+        if adapter_path('solar'):
+            today = localtime()
+            period_date = {'year': today.year, 'month': today.month, 'day': today.day}
+            for period in ('day', 'week', 'month', 'year'):
+                SolarData.get_period_energy(period, period_date)
+            self.stdout.write('Read current solar energy totals.')

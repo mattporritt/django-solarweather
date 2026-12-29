@@ -64,7 +64,8 @@ class EmptyHistoryTest(TestCase):
         for domain, metric in (('weather', 'outdoor_temp'), ('solar', 'inverter_ac_power')):
             with self.subTest(domain=domain):
                 data = self.client.get('/dataajax/', {'dashboard': domain}).json()
-                self.assertEqual(data['observation'], {'timestamp': None, 'stale': False})
+                alias = {'weather': 'legacy-weather', 'solar': 'legacy-fronius'}[domain]
+                self.assertEqual(data['observation'], {'timestamp': None, 'source_id': alias, 'stale': False})
                 self.assertIsNone(data[metric]['latest'])
                 self.assertEqual(data[metric]['daily_trend'], [])
 
