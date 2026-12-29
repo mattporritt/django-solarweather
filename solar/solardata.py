@@ -29,7 +29,7 @@ from django.db import transaction
 from django.db.models import Max
 from system.freshness import observation_status
 from system.conversion import UnitConversion
-from system.history import date_range, period_bounds, period_readings
+from system.history import calendar_ranges, date_range, period_readings, readings_in_ranges
 from system.models import SolarPeriodRevision
 from system.observations import adapter_path, readings, solar_period_start, source_id
 from django.core.cache import cache
@@ -147,7 +147,7 @@ class SolarData:
                 source_id=alias, period=period, start=start,
             ).values_list('revision', flat=True).first()
             tz = get_default_timezone()
-            key = ':'.join(map(str, ('solar-energy-v4', alias, tz, period, start, revision, *metrics)))
+            key = ':'.join(map(str, ('solar-energy-v5', alias, tz, period, start, revision, *metrics)))
             try:
                 if (cached := cache.get(key)) is not None:
                     return cached
@@ -155,8 +155,14 @@ class SolarData:
                 logger.warning('Unable to read solar energy cache.', exc_info=True)
 
         rows = readings('solar').values('time_stamp', *metrics).order_by('time_stamp', 'id')
-        lower, upper = period_bounds(start, period, get_default_timezone())
-        rows = rows.filter(time_stamp__gte=lower, time_stamp__lt=upper)
+        ranges = calendar_ranges(start, period, get_default_timezone())
+        rows = readings_in_ranges(rows, ranges)
+        if len(ranges) > 1:
+            # Break integration across any interval in a different period.
+            samples = list(rows)
+            for _, end in ranges[:-1]:
+                samples.append(dict.fromkeys(metrics, None) | {'time_stamp': end})
+            rows = sorted(samples, key=lambda row: row['time_stamp'])
 
         totals = {metric: SolarData.get_accumulated_area(rows, metric, 'time_stamp') for metric in metrics}
         if period == 'day' and metrics == SolarData.accumulated_metrics:

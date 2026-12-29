@@ -22,6 +22,7 @@
 # @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
 # ==============================================================================
 
+from collections import Counter
 from datetime import datetime
 import re
 
@@ -31,17 +32,29 @@ from django.utils import timezone
 from psycopg import sql
 
 from solar.models import SolarData
-from system.history import period_bounds, shift_month
+from system.history import midnight_boundary, period_bounds, shift_month
 from weather.models import WeatherData
 
 
-# PostgreSQL deparses finite single-integer bounds with optional quotes.
-RANGE_BOUND = re.compile(r"FOR VALUES FROM \('?(-?\d+)'?\) TO \('?(-?\d+)'?\)")
+# Normalize unbounded catalog values to the effective half-open integer domain.
+MIN_TIMESTAMP = -(2**31)
+TIMESTAMP_STOP = 2**31
+RANGE_BOUND = re.compile(r"FOR VALUES FROM \((MINVALUE|'?-?\d+'?)\) TO \((MAXVALUE|'?-?\d+'?)\)")
 MAINTENANCE_LOCK = (173510039, 17)
 
 
 def month_at(timestamp, tz):
-    return datetime.fromtimestamp(timestamp, tz).date().replace(day=1)
+    """Find the physical month even if the clock returned to the previous one."""
+    month = datetime.fromtimestamp(timestamp, tz).date().replace(day=1)
+    following = shift_month(month)
+    if timestamp >= midnight_boundary(following, tz)[0]:
+        return following
+    return month
+
+
+def month_bounds(month, tz):
+    lower, upper = period_bounds(month, 'month', tz)
+    return max(lower, MIN_TIMESTAMP), min(upper, TIMESTAMP_STOP)
 
 
 def partitions(cursor, parent):
@@ -61,12 +74,39 @@ def partitions(cursor, parent):
         if bound == 'DEFAULT':
             default = child
         elif match := RANGE_BOUND.fullmatch(bound):
-            ranges[tuple(map(int, match.groups()))] = child
+            lower, upper = match.groups()
+            lower = MIN_TIMESTAMP if lower == 'MINVALUE' else int(lower.strip("'"))
+            upper = TIMESTAMP_STOP if upper == 'MAXVALUE' else int(upper.strip("'"))
+            ranges[lower, upper] = child
         else:
             raise CommandError(f'{parent}: unsupported bounds for {child}: {bound}.')
     if default is None:
         raise CommandError(f'{parent}: expected a default partition.')
     return default, ranges
+
+
+def default_row_counts(cursor, default, tz):
+    """Group default rows by the same boundaries PostgreSQL will route them to."""
+    cursor.execute(f"""
+        SELECT date_trunc('month', to_timestamp(time_stamp) AT TIME ZONE %s)::date,
+               count(*), max(time_stamp)
+        FROM ONLY {default} GROUP BY 1 ORDER BY 1
+    """, [tz.key])
+    counts = Counter()
+    for month, count, latest in cursor.fetchall():
+        following = shift_month(month)
+        _, rollback = midnight_boundary(following, tz)
+        if rollback and latest >= rollback[0]:
+            # Only the repeated part of the previous calendar month belongs
+            # to the next physical partition.
+            cursor.execute(f'SELECT count(*) FROM ONLY {default} WHERE time_stamp >= %s AND time_stamp < %s',
+                           rollback)
+            moved = cursor.fetchone()[0]
+            counts[following] += moved
+            count -= moved
+        if count:
+            counts[month] += count
+    return counts
 
 
 def uncovered(ranges, start, end):
@@ -114,34 +154,32 @@ class Command(BaseCommand):
 
     def maintain(self, cursor, model, parent, current, tz, audit, repair):
         default, existing = partitions(cursor, parent)
-        cursor.execute(f"""
-            SELECT date_trunc('month', to_timestamp(time_stamp) AT TIME ZONE %s)::date, count(*)
-            FROM ONLY {default} GROUP BY 1 ORDER BY 1
-        """, [tz.key])
-        default_months = dict(cursor.fetchall())
+        default_months = default_row_counts(cursor, default, tz)
         default_count = sum(default_months.values())
         months = {current, shift_month(current), *default_months}
         legacy = {}
         for bounds, child in sorted(existing.items()):
             lower, upper = bounds
             month = month_at(lower, tz)
-            if period_bounds(month, 'month', tz) != bounds:
+            if month_bounds(month, tz) != bounds:
                 legacy[bounds] = child
-                last = month_at(upper - 1, tz)
-                while month <= last:
+                while month_bounds(month, tz)[0] < upper:
                     months.add(month)
                     month = shift_month(month)
 
-        wanted = {period_bounds(month, 'month', tz): month for month in months}
+        wanted = {month_bounds(month, tz): month for month in months}
+        wanted = {bounds: month for bounds, month in wanted.items() if bounds[0] < bounds[1]}
         missing = {bounds: month for bounds, month in sorted(wanted.items()) if bounds not in existing}
-        start = min(lower for lower, _ in existing.keys() | wanted.keys())
-        end = max(upper for _, upper in existing.keys() | wanted.keys())
 
         self.stdout.write(f'{parent}: default rows={default_count}, timezone={tz.key}')
-        for month, count in default_months.items():
+        for month, count in sorted(default_months.items()):
             self.stdout.write(f'  default month {month:%Y-%m}: {count} row(s)')
-        for lower, upper in uncovered(existing, start, end):
-            self.stdout.write(f'  uncovered [{lower}, {upper})')
+        horizon = existing.keys() | wanted.keys()
+        if horizon:
+            start = min(lower for lower, _ in horizon)
+            end = max(upper for _, upper in horizon)
+            for lower, upper in uncovered(existing, start, end):
+                self.stdout.write(f'  uncovered [{lower}, {upper})')
         for (lower, upper), child in legacy.items():
             overlaps = ', '.join(f'{month:%Y-%m}' for (start, end), month in missing.items()
                                  if start < upper and lower < end)
@@ -198,9 +236,13 @@ class Command(BaseCommand):
                 expected += copied
                 cursor.execute(f'DROP TABLE {child}')
 
-        with connection.schema_editor(atomic=False) as editor:
-            for (lower, upper), month in missing.items():
-                editor.add_range_partition(model, f'{month:%Y_%m}', lower, upper)
+        for (lower, upper), month in missing.items():
+            child = sql.Identifier(f'{model._meta.db_table}_{month:%Y_%m}')
+            cursor.execute(sql.SQL('CREATE TABLE {} PARTITION OF {} FOR VALUES FROM ({}) TO ({})').format(
+                child, sql.Identifier(model._meta.db_table),
+                sql.SQL('MINVALUE') if lower == MIN_TIMESTAMP else sql.Literal(lower),
+                sql.SQL('MAXVALUE') if upper == TIMESTAMP_STOP else sql.Literal(upper),
+            ))
 
         self.stdout.write(f'  created {len(missing)} partition(s)')
 

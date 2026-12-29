@@ -10,9 +10,11 @@ from django.db import DatabaseError, connection, connections, transaction
 from django.test import SimpleTestCase, TransactionTestCase, override_settings
 
 from solar.models import SolarData
-from system.history import period_bounds
+from solar.solardata import SolarData as SolarReport
+from system.history import calendar_ranges, period_bounds, period_readings
 from system.management.commands.createpartitions import MAINTENANCE_LOCK, partitions
 from weather.models import WeatherData
+from weather.weatherdata import WeatherData as WeatherReport
 
 ZONE = ZoneInfo('Australia/Melbourne')
 MODELS = (SolarData, WeatherData)
@@ -26,6 +28,15 @@ class CalendarBoundsTests(SimpleTestCase):
         for day, hours in ((date(2025, 4, 6), 25), (date(2025, 10, 5), 23)):
             start, stop = period_bounds(day, 'day', ZONE)
             self.assertEqual(stop - start, hours * 3600)
+
+    def test_midnight_skipped_by_offset_change(self):
+        zone = ZoneInfo('Asia/Kathmandu')
+        day = date(1986, 1, 1)
+        start, stop = period_bounds(day, 'day', zone)
+        self.assertEqual(datetime.fromtimestamp(start, zone).strftime('%Y-%m-%d %H:%M:%S'),
+                         '1986-01-01 00:15:00')
+        self.assertEqual(datetime.fromtimestamp(start - 1, zone).date(), date(1985, 12, 31))
+        self.assertEqual(calendar_ranges(day, 'day', zone), [(start, stop)])
 
 
 @override_settings(TIME_ZONE=ZONE.key)
@@ -119,10 +130,81 @@ class PartitionTests(TransactionTestCase):
 
         sample = datetime.fromtimestamp(stop - 1, ZONE).date()
         parts = {'year': sample.year, 'month': sample.month, 'day': sample.day}
-        from solar.solardata import SolarData as SolarReport
-        from weather.weatherdata import WeatherData as WeatherReport
         self.assertEqual(SolarReport.get_trend('inverter_ac_power', 'day', parts), [(stop - 1, None)])
         self.assertEqual(WeatherReport.get_trend('indoor_temp', 'day', parts), [(stop - 1, None)])
+
+    def test_repair_at_both_integer_limits(self):
+        timestamps = (-2**31, 1759276800, 2**31 - 1)
+        names = ('1901_12', '2025_10', '2038_01')
+        original = {}
+        for model in MODELS:
+            for timestamp in timestamps:
+                self.add_reading(model, timestamp)
+            original[model] = list(model.objects.order_by('id').values())
+
+        self.run_command('--repair')
+        self.assertEqual(self.run_command('--check').count('default rows=0'), 2)
+        self.assertNotIn('created', self.run_command('--repair'))
+        for model in MODELS:
+            self.assertEqual(list(model.objects.order_by('id').values()), original[model])
+            table = model._meta.db_table
+            with connection.cursor() as cursor:
+                cursor.execute(f'SELECT time_stamp, tableoid::regclass::text FROM {table} ORDER BY time_stamp')
+                self.assertEqual(cursor.fetchall(), list(zip(timestamps, [f'{table}_{name}' for name in names])))
+            for timestamp in (timestamps[0], timestamps[-1]):
+                day = datetime.fromtimestamp(timestamp, ZONE).date()
+                rows = period_readings(model.objects.all(), 'month', {'year': day.year, 'month': day.month})
+                self.assertEqual(list(rows.values_list('time_stamp', flat=True)), [timestamp])
+
+    @override_settings(TIME_ZONE='America/St_Johns')
+    def test_repair_and_reporting_when_clock_returns_to_previous_month(self):
+        # November starts at 02:30 UTC. At 02:31 the clock returns to
+        # October, then November starts again at 03:30 UTC.
+        first_midnight = 1257042600
+        second_midnight = 1257046200
+        october = [(first_midnight - 60, 60), (second_midnight - 60, 60)]
+        november = [(first_midnight, 60), (second_midnight, 60), (second_midnight + 60, 60)]
+
+        # Only a repeated October row is present during repair, so routing
+        # rather than the presence of a November reading must drive the plan.
+        for model in MODELS:
+            self.add_reading(model, october[-1][0])
+        self.assertEqual(self.run_command('--dry-run').count('default month 2009-11: 1 row(s)'), 2)
+        for timestamp, value in [october[0], *november]:
+            self.add_reading(WeatherData, timestamp, indoor_temp=value)
+        audit = self.run_command('--dry-run')
+        self.assertIn('default month 2009-10: 1 row(s)', audit)
+        self.assertIn('default month 2009-11: 4 row(s)', audit)
+
+        original = {model: list(model.objects.order_by('id').values()) for model in MODELS}
+        self.run_command('--repair')
+        self.assertEqual(self.run_command('--check').count('default rows=0'), 2)
+        for model, report, metric in (
+            (SolarData, SolarReport, 'inverter_ac_power'),
+            (WeatherData, WeatherReport, 'indoor_temp'),
+        ):
+            self.assertEqual(list(model.objects.order_by('id').values()), original[model])
+            row = model.objects.get(time_stamp=october[-1][0])
+            with connection.cursor() as cursor:
+                table = model._meta.db_table
+                cursor.execute(f'SELECT tableoid::regclass::text FROM {table} WHERE time_stamp = %s',
+                               [row.time_stamp])
+                self.assertEqual(cursor.fetchone(), (f'{table}_2009_11',))
+            setattr(row, metric, october[-1][1])
+            row.save(update_fields=[metric])
+            if model is SolarData:
+                for timestamp, value in [october[0], *november]:
+                    self.add_reading(model, timestamp, **{metric: value})
+
+            for day, expected in ((date(2009, 10, 31), october), (date(2009, 11, 1), november)):
+                parts = {'year': day.year, 'month': day.month, 'day': day.day}
+                self.assertEqual(report.get_trend(metric, 'day', parts), expected)
+                self.assertEqual(report.get_trend(metric, 'month', parts), expected)
+        self.assertEqual(SolarReport.get_accumulated(
+            'inverter_ac_power', 'month', {'year': 2009, 'month': 11, 'day': 1}, usecache=False,
+        ), 1)
+        self.run_command('--repair')
+        self.assertEqual(self.run_command('--check').count('default rows=0'), 2)
 
     def test_unexpected_ddl_failure_rolls_back_both_tables(self):
         timestamp = period_bounds(date(2025, 12, 1), 'month', ZONE)[0]

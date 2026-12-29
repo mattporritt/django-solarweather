@@ -98,9 +98,11 @@ python manage.py createpartitions --dry-run
 python manage.py createpartitions --check
 ```
 
-Both commands report the default row count by table and month, uncovered Unix ranges and legacy partitions that overlap the proposed month bounds. A gap between months with no rows is informational. The check exits nonzero if a current or next month is missing, legacy bounds need repair, or rows remain in the default. PostgreSQL enforces nonoverlap between attached partitions.
+Both commands report the default row count by table and intended physical month, uncovered Unix ranges and legacy partitions that overlap the proposed month bounds. A gap between months with no rows is informational. The check exits nonzero if a representable current or next month is missing, legacy bounds need repair, or rows remain in the default. PostgreSQL enforces nonoverlap between attached partitions.
 
-Run `python manage.py createpartitions` to provision current and next month, including on a fresh installation. Bounds are local midnight at the start of the month through the exclusive start of the next month, converted to Unix seconds. This includes the last second and accounts for DST. An upcoming month obstructed by a legacy range or populated default requires the repair below. The timestamp column still has its existing signed 32-bit range.
+Run `python manage.py createpartitions` to provision current and next month, including on a fresh installation. Each physical range starts at the first instant of the local month and ends just before the first instant of the next month. If the clock moves back into the previous month after midnight, those repeated seconds route to the new physical partition. Calendar reports select the repeated seconds for their local date using separate timestamp ranges where needed. An upcoming month obstructed by a legacy range or populated default requires the repair below.
+
+The timestamp column covers Unix seconds −2147483648 through 2147483647. The first and last representable months use PostgreSQL's `MINVALUE` and `MAXVALUE` bounds. Audit output shows the effective integer range with an exclusive upper bound of 2147483648. Maintenance skips months outside that range.
 
 ### Repair legacy and default rows
 
