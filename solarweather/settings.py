@@ -17,6 +17,7 @@ USE_TZ = True
 SOLAR_API = os.getenv('SOLAR_API', '')
 WEATHER_ADAPTER = os.getenv('WEATHER_ADAPTER', 'weather.adapters.LegacyWeatherAdapter')
 WEATHER_SOURCE_ID = os.getenv('WEATHER_SOURCE_ID', 'legacy-weather')
+ECOWITT_PASSKEY = os.getenv('ECOWITT_PASSKEY', '')
 SOLAR_ADAPTER = os.getenv('SOLAR_ADAPTER')
 SOLAR_SOURCE_ID = os.getenv('SOLAR_SOURCE_ID', 'legacy-fronius')
 

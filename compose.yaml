@@ -28,6 +28,7 @@ x-app: &app
     WEB_CONCURRENCY: ${WEB_CONCURRENCY:-2}
     WEATHER_ADAPTER: ${WEATHER_ADAPTER-weather.adapters.LegacyWeatherAdapter}
     WEATHER_SOURCE_ID: ${WEATHER_SOURCE_ID-legacy-weather}
+    ECOWITT_PASSKEY: ${ECOWITT_PASSKEY:-}
     SOLAR_ADAPTER: ${SOLAR_ADAPTER-${SOLAR_API:+solar.adapters.FroniusAdapter}}
     SOLAR_SOURCE_ID: ${SOLAR_SOURCE_ID-legacy-fronius}
     SOLAR_API: ${SOLAR_API:-}

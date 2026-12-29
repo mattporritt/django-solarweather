@@ -1,12 +1,40 @@
-"""Compatibility adapter for Weather Underground-style station GET uploads."""
+"""Adapters for legacy station GET and Ecowitt custom server uploads."""
 
 from datetime import datetime, timezone
+from hmac import compare_digest
+
+from django.conf import settings
+from django.views.decorators.debug import sensitive_variables
 
 from system.conversion import UnitConversion
 from system.observations import (
     InvalidObservation, LEGACY_WEATHER_CHANNELS, Sample, validate_measurements,
 )
+from weather import ecowitt
 from weather.weatherdata import WeatherData
+
+
+class EcowittAccessDenied(Exception):
+    pass
+
+
+class EcowittWeatherAdapter:
+    domain = 'weather'
+    transport = 'push'
+    channels = ecowitt.CHANNELS
+
+    def __init__(self):
+        passkey = settings.ECOWITT_PASSKEY
+        if not passkey:
+            raise InvalidObservation("Set ECOWITT_PASSKEY to the console's PASSKEY.")
+        self._passkey = passkey.encode('utf-8')
+
+    @sensitive_variables()
+    def read(self, payload):
+        supplied = payload.get('PASSKEY', '').encode('utf-8')
+        if not compare_digest(self._passkey, supplied):
+            raise EcowittAccessDenied
+        return ecowitt.normalize(payload)
 
 
 class LegacyWeatherAdapter:
