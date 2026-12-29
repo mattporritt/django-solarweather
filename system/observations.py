@@ -35,7 +35,7 @@ class Channel:
 TEMPERATURE = Channel('°C', -150, 150)
 HUMIDITY = Channel('%', 0, 100)
 POWER = Channel('W', 0)
-WEATHER_CHANNELS = {
+LEGACY_WEATHER_CHANNELS = {
     'indoor_temp': TEMPERATURE,
     'outdoor_temp': TEMPERATURE,
     'indoor_feels_temp': TEMPERATURE,
@@ -57,6 +57,15 @@ WEATHER_CHANNELS = {
     'monthly_rain': Channel('mm', 0),
     'solar_radiation': Channel('W/m²', 0),
     'uv_index': Channel('index', 0, 2147483647, integer=True),
+}
+WEATHER_CHANNELS = {
+    **LEGACY_WEATHER_CHANNELS,
+    'daily_max_gust': Channel('km/h', 0),
+    'rain_rate': Channel('mm/h', 0),
+    'event_rain': Channel('mm', 0),
+    'hourly_rain': Channel('mm', 0),
+    'yearly_rain': Channel('mm', 0),
+    'total_rain': Channel('mm', 0),
 }
 SOLAR_CHANNELS = {
     'grid_power_usage_real': Channel('W'),
@@ -223,6 +232,8 @@ def ingest(domain, alias, channels, sample, received_at):
                     and len(value) <= 100 and '\x00' not in value):
                 values[name] = value
             elif name in ('real_time', 'radio_freq') and type(value) is int and 0 <= value <= 2147483647:
+                values[name] = value
+            elif name == 'upload_interval_seconds' and type(value) is int and 1 <= value <= 2147483647:
                 values[name] = value
             else:
                 raise InvalidObservation('Invalid weather protocol metadata.')

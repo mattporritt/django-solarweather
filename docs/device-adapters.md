@@ -25,6 +25,47 @@ The live weather report queries the selected source for daily, monthly and yearl
 
 Run `python manage.py queryinverter` once to poll the active solar adapter. Fronius uses the timestamps in the device response headers and combines the meter and inverter snapshots when their timestamps are within 10 seconds. The newer timestamp identifies the combined sample. If they are further apart, the newer usable snapshot supplies the observation. Each endpoint gets at most two attempts with 1-second connect and 2-second read timeouts. A missing or nonresponding endpoint can still leave a usable sample from the other endpoint. Missing overnight inverter fields remain unknown. An invalid response fails the command before storage, as does a poll with no usable measurements.
 
+## WS2910 storage mapping
+
+The [six reviewed #5 observations](https://github.com/mattporritt/django-solarweather/issues/5) are the reference for this mapping. The operator confirmed indoor and outdoor temperatures and outdoor humidity. The other units below are inferred from the field names and observed values. Confirm the pressure, wind, light and rain units against the console during [#32](https://github.com/mattporritt/django-solarweather/issues/32). The dry trial could only verify that reported zeroes and nonzero cumulative amounts are present. Confirm rate and counter behaviour during rain and across resets.
+
+| Upload key | Input and conversion | Weather storage |
+| --- | --- | --- |
+| `dateutc` | UTC calendar time to an aware UTC datetime and integer Unix seconds | `date_utc`, `time_stamp`. Derive `time_year`, `time_month`, `time_day` in configured `TIME_ZONE`. |
+| `tempinf` | °F to °C, subtract 32 then multiply by 5/9 | `indoor_temp` |
+| `humidityin` | % as reported | `indoor_humidity` |
+| `baromrelin` | inHg to hPa, multiply by 33.86389 | `pressure` (relative) |
+| `baromabsin` | inHg to hPa, multiply by 33.86389 | `absolute_pressure` |
+| `tempf` | °F to °C, subtract 32 then multiply by 5/9 | `outdoor_temp` |
+| `humidity` | % as reported | `outdoor_humidity` |
+| `winddir` | Degrees as reported | `wind_direction` |
+| `windspeedmph` | mph to km/h, multiply by 1.60934 | `wind_speed` |
+| `windgustmph` | mph to km/h, multiply by 1.60934 | `wind_gust` (current) |
+| `maxdailygust` | mph to km/h, multiply by 1.60934 | `daily_max_gust` (console's daily maximum) |
+| `solarradiation` | W/m² as reported | `solar_radiation` |
+| `uv` | Integer UV index as reported | `uv_index` |
+| `rainratein` | in/h to mm/h, multiply by 25.4 | `rain_rate` |
+| `eventrainin` | in to mm, multiply by 25.4 | `event_rain` |
+| `hourlyrainin` | in to mm, multiply by 25.4 | `hourly_rain` |
+| `dailyrainin` | in to mm, multiply by 25.4 | `daily_rain` |
+| `weeklyrainin` | in to mm, multiply by 25.4 | `weekly_rain` |
+| `monthlyrainin` | in to mm, multiply by 25.4 | `monthly_rain` |
+| `yearlyrainin` | in to mm, multiply by 25.4 | `yearly_rain` |
+| `totalrainin` | in to mm, multiply by 25.4 | `total_rain` |
+| `interval` | Positive integer seconds reported by the console | `upload_interval_seconds` |
+| Configured source alias | Local `WEATHER_SOURCE_ID` | `source_id` |
+| Server receipt time | Timezone-aware server timestamp | `received_at` |
+
+Conversions round to three decimal places using the existing unit helpers. The reported interval is optional metadata. Collection cadence and receipt time remain independent of it. Omitted channels are unknown and explicit zeroes are stored. Each rain counter is a snapshot of the console's own window or counter state. A decrease, including a reset to zero, is stored as reported. Reports can show the snapshot and its extrema. Summing snapshots or combining the overlapping counters would double-count rainfall. The console's daily maximum gust is likewise stored separately from the current gust and from SolarWeather's computed daily extrema.
+
+The legacy `rain` field stores the existing `rainin` amount in mm. The application does not record a reliable measurement window for historical values. The live card uses **Rate mm/h** for adapters declaring `rain_rate` and **Legacy amount mm** otherwise. The dated card uses the selected day's final observation. It displays a reported rate, including zero, or falls back to an available legacy amount. When both values are unknown, it shows an em dash with the configured adapter's label. The live and dated weather JSON include independent measurement keys. Ecowitt uploads leave legacy `rain` unknown.
+
+For [#12](https://github.com/mattporritt/django-solarweather/issues/12), use `weather.ecowitt.normalize` on decoded form strings and declare `weather.ecowitt.CHANNELS` on the receiver's adapter. The shared ingestion service validates and stores the resulting sample. The mapping only reads the reviewed keys. HTTP routing, credential handling, durable acknowledgement and receiver replay belong to #12.
+
+Migration `weather.0005_ecowitt_observations` adds seven nullable columns to the partitioned weather table. Existing rows keep their IDs, units, aliases and timestamps. The added columns start as NULL. Schedule the DDL during a collector pause and back up first. To roll back just this change, stop collectors and web workers, back up the upgraded database, run `python manage.py migrate weather 0004`, and deploy the prior revision. Reversal drops the seven new columns and their values. Rows and shared measurements remain. Export or retain a backup of the expanded data before reversing once Ecowitt observations are in use.
+
+Run `python manage.py test weather.test.test_ecowitt --noinput` against disposable PostgreSQL. The suite compares existing rows through upgrade and reversal, replays all six sanitised observations at the storage boundary, and exercises synthetic partial, reset, duplicate and late observations. The HTTP replay and physical trial are tracked separately.
+
 ## Upgrade, replay and rollback
 
 Stop collectors before upgrading and take a verified PostgreSQL backup. Run `python manage.py migrate --noinput` before restarting the web and collection processes. The migrations add metadata and allow missing values on the existing partitioned tables. They preserve row IDs, measurements, both timestamp representations and historical period fields. Existing rows get the two default legacy aliases, quality `legacy` and unknown receipt times. The migrations take locks while altering the tables and building partition indexes. Rehearse on a restored copy to determine the maintenance window.

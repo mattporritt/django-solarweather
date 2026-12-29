@@ -3,14 +3,16 @@
 from datetime import datetime, timezone
 
 from system.conversion import UnitConversion
-from system.observations import InvalidObservation, Sample, WEATHER_CHANNELS, validate_measurements
+from system.observations import (
+    InvalidObservation, LEGACY_WEATHER_CHANNELS, Sample, validate_measurements,
+)
 from weather.weatherdata import WeatherData
 
 
 class LegacyWeatherAdapter:
     domain = 'weather'
     transport = 'push'
-    channels = {name: channel.unit for name, channel in WEATHER_CHANNELS.items()}
+    channels = {name: channel.unit for name, channel in LEGACY_WEATHER_CHANNELS.items()}
 
     fields = {
         'indoortempf': ('indoor_temp', UnitConversion.f_to_c),
@@ -50,7 +52,7 @@ class LegacyWeatherAdapter:
         except (TypeError, ValueError, OverflowError) as exc:
             raise InvalidObservation('Invalid legacy weather payload.') from exc
 
-        validate_measurements(Sample(timestamp, values), self.channels, WEATHER_CHANNELS)
+        validate_measurements(Sample(timestamp, values), self.channels, LEGACY_WEATHER_CHANNELS)
         for location, wind in (('indoor', 0.1), ('outdoor', values.get('wind_speed'))):
             temp = values.get(f'{location}_temp')
             humidity = values.get(f'{location}_humidity')

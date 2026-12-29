@@ -53,6 +53,8 @@ def render_dashboard(request, domain, history=False):
         weather_enabled=bool(adapter_path('weather')),
         solar_enabled=bool(adapter_path('solar')),
     )
+    if domain == 'weather':
+        context['has_rain_rate'] = 'rain_rate' in adapter_class('weather').channels
     if domain == 'solar':
         channels = adapter_class('solar').channels
         context['has_grid'] = 'grid_power_usage_real' in channels
