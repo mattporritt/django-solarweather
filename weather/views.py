@@ -22,18 +22,84 @@
 # @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
 # ==============================================================================
 
-from django.http import HttpResponse
+import logging
+from urllib.parse import parse_qsl
+
+from django.db import DatabaseError, transaction
+from django.http import HttpResponse, HttpResponseNotAllowed, UnreadablePostError
+from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.debug import sensitive_post_parameters, sensitive_variables
 from django.views.decorators.http import require_GET
 
-from system.observations import AdapterUnavailable, InvalidObservation, collect
+from system.observations import AdapterUnavailable, InvalidObservation, adapter_class, collect
+from weather.adapters import EcowittAccessDenied, EcowittWeatherAdapter
+
+
+logger = logging.getLogger(__name__)
+ECOWITT_MAX_BYTES = 4096
+ECOWITT_MAX_FIELDS = 64
+FORM_CONTENT_TYPE = 'application/x-www-form-urlencoded'
 
 
 @require_GET
 def index(request):
     try:
+        if issubclass(adapter_class('weather'), EcowittWeatherAdapter):
+            raise AdapterUnavailable
         collect('weather', 'push', request.GET)
     except AdapterUnavailable:
         return HttpResponse('Source unavailable', status=404, content_type='text/plain')
     except InvalidObservation:
         return HttpResponse('Invalid observation', status=400, content_type='text/plain')
+    return HttpResponse('success', content_type='text/plain')
+
+
+@transaction.non_atomic_requests
+@csrf_exempt
+@sensitive_post_parameters()
+@sensitive_variables()
+def ecowitt_upload(request):
+    try:
+        if not issubclass(adapter_class('weather'), EcowittWeatherAdapter):
+            raise AdapterUnavailable
+    except AdapterUnavailable:
+        return HttpResponse('Source unavailable', status=404, content_type='text/plain')
+
+    if request.method != 'POST':
+        return HttpResponseNotAllowed(['POST'])
+    if request.content_type != FORM_CONTENT_TYPE or request.headers.get('Content-Encoding'):
+        return HttpResponse('Unsupported upload format', status=415, content_type='text/plain')
+    if request.META.get('QUERY_STRING'):
+        return HttpResponse('Invalid observation', status=400, content_type='text/plain')
+
+    try:
+        size = int(request.META.get('CONTENT_LENGTH', '0'))
+        if size > ECOWITT_MAX_BYTES:
+            return HttpResponse('Upload too large', status=413, content_type='text/plain')
+        if size <= 0:
+            raise InvalidObservation
+        body = request.read(size)
+        if len(body) != size:
+            raise InvalidObservation
+        pairs = parse_qsl(body.decode('utf-8'), keep_blank_values=True, strict_parsing=True,
+                          errors='strict', max_num_fields=ECOWITT_MAX_FIELDS)
+        payload = dict(pairs)
+        if len(payload) != len(pairs):
+            raise InvalidObservation
+    except (ValueError, UnreadablePostError):
+        return HttpResponse('Invalid observation', status=400, content_type='text/plain')
+
+    try:
+        # Acknowledge only after the outermost transaction, including on
+        # installations that enable ATOMIC_REQUESTS.
+        with transaction.atomic(durable=True):
+            collect('weather', 'push', payload)
+    except EcowittAccessDenied:
+        return HttpResponse('Access denied', status=403, content_type='text/plain')
+    except InvalidObservation:
+        return HttpResponse('Invalid observation', status=400, content_type='text/plain')
+    except DatabaseError:
+        logger.error('Ecowitt observation could not be committed.')
+        return HttpResponse('Storage unavailable', status=503, content_type='text/plain')
+
     return HttpResponse('success', content_type='text/plain')

@@ -41,9 +41,11 @@ Including another URLconf
 
 from django.urls import include, path, re_path
 from solarweather.views import health
+from weather.views import ecowitt_upload
 
 urlpatterns = [
     path('healthz/', health, name='health'),
+    path('ecowitt', ecowitt_upload, name='ecowitt-upload'),
     re_path(r'^weatherstation\/.*', include('weather.urls')),
     path('', include('system.urls')),
 ]

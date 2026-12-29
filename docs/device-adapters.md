@@ -6,6 +6,7 @@ SolarWeather has two independent adapter slots, one for weather and one for sola
 | --- | --- |
 | `WEATHER_ADAPTER` | `weather.adapters.LegacyWeatherAdapter` |
 | `WEATHER_SOURCE_ID` | `legacy-weather` |
+| `ECOWITT_PASSKEY` | Empty. Set to the console's private `PASSKEY` when using `weather.adapters.EcowittWeatherAdapter`. |
 | `SOLAR_ADAPTER` | Fronius when `SOLAR_API` is set. Empty otherwise. |
 | `SOLAR_SOURCE_ID` | `legacy-fronius` |
 | `SOLAR_API` | Empty. For Fronius, set a hostname, IPv4 address or bracketed IPv6 address with an optional port. |
