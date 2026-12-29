@@ -147,7 +147,7 @@ class SolarData:
                 source_id=alias, period=period, start=start,
             ).values_list('revision', flat=True).first()
             tz = get_default_timezone()
-            key = ':'.join(map(str, ('solar-energy-v2', alias, tz, period, start, revision, *metrics)))
+            key = ':'.join(map(str, ('solar-energy-v3', alias, tz, period, start, revision, *metrics)))
             try:
                 if (cached := cache.get(key)) is not None:
                     return cached

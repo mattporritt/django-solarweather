@@ -322,6 +322,22 @@ class ObservationTransactionTests(TransactionTestCase):
         self.assertEqual(week_total(sunday), 2500)
         self.assertIsNone(week_total(sunday + timedelta(days=7)))
 
+    @override_settings(TIME_ZONE='Australia/Melbourne')
+    def test_late_weekly_reading_from_collector_in_a_different_timezone(self):
+        first = datetime(2024, 12, 28, 14, 5, tzinfo=timezone.utc)
+        time_obj = {'year': 2024, 'month': 12, 'day': 29}
+        self.store_solar(first, 100)
+        self.store_solar(first + timedelta(hours=1), 100)
+        self.assertEqual(SolarReporting.get_accumulated('inverter_ac_power', 'week', time_obj), 100)
+
+        with override_settings(TIME_ZONE='UTC'):
+            self.store_solar(first - timedelta(hours=1), 100)
+
+        self.assertEqual(SolarReporting.get_accumulated(
+            'inverter_ac_power', 'week', time_obj, usecache=False,
+        ), 200)
+        self.assertEqual(SolarReporting.get_accumulated('inverter_ac_power', 'week', time_obj), 200)
+
     def test_commit_during_energy_cache_fill_leaves_next_reader_fresh(self):
         first = datetime(2024, 2, 16, 10, tzinfo=get_default_timezone())
         self.store_solar(first, 100)

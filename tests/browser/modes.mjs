@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {execFile, spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {access, mkdir, mkdtemp, open, readFile, rm} from 'node:fs/promises';
+import {access, mkdir, mkdtemp, open, readdir, readFile, rm} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {join, relative, resolve} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -330,11 +330,27 @@ for domain, metric, unit, hour, value in ${JSON.stringify(samples)}:
     await rm(env.CACHE_DIR, {recursive: true, force: true});
     await startWeb('combined-restarted', solar);
     assert.deepEqual(await snapshot(), warm);
-    await run(python, ['manage.py', 'rebuildcache'], {env: {...env, ...solar}});
+    await run(python, ['manage.py', 'shell', '-c', `
+from unittest.mock import patch
+
+from django.core.management import call_command
+from django.utils.timezone import localtime
+
+from solar.solardata import SolarData
+
+today = localtime()
+period_date = {'year': today.year, 'month': today.month, 'day': today.day}
+with patch('system.management.commands.rebuildcache.localtime', return_value=today):
+    call_command('rebuildcache')
+with patch.object(SolarData, 'get_accumulated_area', side_effect=AssertionError('Solar cache miss')):
+    for period in ('day', 'week', 'month', 'year'):
+        SolarData.get_period_energy(period, period_date)
+`], {env: {...env, ...solar}});
     assert.deepEqual(await snapshot(), warm);
 
     await startWeb('weather-restarted');
     await manage('rebuildcache');
+    assert.deepEqual(await readdir(env.CACHE_DIR), []);
     assert.deepEqual(await data('weather', true), warm[2]);
     assert.equal((await fetch(base + '/dataajax/?dashboard=solar')).status, 404);
     console.log('Durable reports passed across separate collector caches, restart, and rebuild.');
