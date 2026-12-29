@@ -166,7 +166,7 @@ const updateDashboard = (data) => {
     outdoorHumidityDayMax.textContent = reading(data.outdoor_humidity.daily_max, 0);
 
     rainDay.textContent = reading(data.daily_rain.latest);
-    rainRate.textContent = reading(data.rain.latest);
+    rainRate.textContent = reading(data[rainRate.dataset.metric].latest);
     rainWeek.textContent = reading(data.weekly_rain.latest);
     rainMonth.textContent = reading(data.monthly_rain.latest);
 

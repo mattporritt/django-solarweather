@@ -15,8 +15,8 @@
                 <div id="rain-day" class="dashboard-card-value">88.8</div>
              </div>
             <div class="col-6">
-                <div class="dashboard-card-titles">RATE PER HOUR</div>
-                <div id="rain-rate" class="dashboard-card-value">88.8</div>
+                <div class="dashboard-card-titles">{% if has_rain_rate %}RATE MM/H{% else %}LEGACY AMOUNT{% endif %}</div>
+                <div id="rain-rate" data-metric="{% if has_rain_rate %}rain_rate{% else %}rain{% endif %}" class="dashboard-card-value">88.8</div>
             </div>
             <div class="dashboard-card-extrema">
                 <div class="dashboard-card-extrema-min-container">

@@ -26,7 +26,7 @@ from django.db.models import Max, Min
 from system.freshness import observation_status
 from system.conversion import UnitConversion
 from system.history import date_range
-from system.observations import period_cache_key, readings
+from system.observations import WEATHER_CHANNELS, period_cache_key, readings
 from datetime import datetime, timedelta
 from django.utils.timezone import get_default_timezone
 from django.core.cache import cache
@@ -44,29 +44,7 @@ class WeatherData:
     """
 
     # Metrics we can query and get data for.
-    weather_metrics = [
-        'indoor_temp',
-        'outdoor_temp',
-        'indoor_feels_temp',
-        'outdoor_feels_temp',
-        'indoor_dew_temp',
-        'outdoor_dew_temp',
-        'dew_point',
-        'wind_chill',
-        'indoor_humidity',
-        'outdoor_humidity',
-        'wind_speed',
-        'wind_gust',
-        'wind_direction',
-        'absolute_pressure',
-        'pressure',
-        'rain',
-        'daily_rain',
-        'weekly_rain',
-        'monthly_rain',
-        'solar_radiation',
-        'uv_index',
-    ]
+    weather_metrics = tuple(WEATHER_CHANNELS)
 
     # Metrics to get trend data for.
     weather_trends = [
