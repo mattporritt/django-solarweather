@@ -111,8 +111,9 @@ const windDegrees = [
  * Update the dashboard
  *
  * @param {Object} data The raw data to use to update dashboard.
+ * @param {Boolean} history Whether the data is for a selected date.
  */
-const updateDashboard = (data) => {
+const updateDashboard = (data, history = false) => {
     updateObservationStatus('observation-status', data.observation);
 
     // Individual elements that we will set.
@@ -134,6 +135,7 @@ const updateDashboard = (data) => {
     const outdoorHumidityDayMax = document.getElementById('outdoor-humidity-day-max');
 
     const rainDay = document.getElementById('rain-day');
+    const rainLabel = document.getElementById('rain-reading-label');
     const rainRate = document.getElementById('rain-rate');
     const rainWeek = document.getElementById('rain-week');
     const rainMonth = document.getElementById('rain-month');
@@ -166,7 +168,16 @@ const updateDashboard = (data) => {
     outdoorHumidityDayMax.textContent = reading(data.outdoor_humidity.daily_max, 0);
 
     rainDay.textContent = reading(data.daily_rain.latest);
-    rainRate.textContent = reading(data[rainRate.dataset.metric].latest);
+    let rainMetric = rainRate.dataset.metric;
+    if (history) {
+        if (Number.isFinite(data.rain_rate.latest)) {
+            rainMetric = 'rain_rate';
+        } else if (Number.isFinite(data.rain.latest)) {
+            rainMetric = 'rain';
+        }
+    }
+    rainLabel.textContent = rainMetric === 'rain_rate' ? 'RATE MM/H' : 'LEGACY AMOUNT MM';
+    rainRate.textContent = reading(data[rainMetric].latest);
     rainWeek.textContent = reading(data.weekly_rain.latest);
     rainMonth.textContent = reading(data.monthly_rain.latest);
 
@@ -222,7 +233,7 @@ export const init = (chart) => {
     }
 
     if (document.getElementById('history-date')) {
-        setupHistory('weather', updateDashboard);
+        setupHistory('weather', (data) => updateDashboard(data, true));
         return;
     }
 

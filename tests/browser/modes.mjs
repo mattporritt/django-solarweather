@@ -190,6 +190,41 @@ try {
         assert.deepEqual(requests, [['weather', '0'], ['weather', '1']]);
     });
 
+    const legacyRain = await fetch(base + '/weatherstation/updateweatherstation.php?' +
+        new URLSearchParams({dateutc: '2021-06-18 02:00:00', tempf: '60', rainin: '0.05'}));
+    assert.equal(legacyRain.status, 200);
+    assert.equal((await legacyRain.text()).trim(), 'success');
+    // Store synthetic Ecowitt readings through the shared service. The HTTP receiver is tracked separately.
+    await manage('shell', '-c', `
+from django.utils.timezone import now
+
+from system.observations import ingest
+from weather.ecowitt import CHANNELS, normalize
+
+for payload in (
+    {'dateutc': '2021-06-19 02:00:00', 'tempf': '60', 'rainratein': '0'},
+    {'dateutc': '2021-06-20 02:00:00', 'tempf': '60'},
+):
+    ingest('weather', 'legacy-weather', CHANNELS, normalize(payload), now())
+`);
+    await startWeb('rate-capable-weather', {WEATHER_ADAPTER: 'weather.test.test_ecowitt.ReviewedWeatherAdapter'});
+    await visit('dated rain across station formats', async (page, openPage) => {
+        await openPage('/history/');
+        await page.locator('#history-cards').waitFor({state: 'visible'});
+        const picker = page.locator('#history-date');
+        const label = page.locator('#dashboard-rain-card .dashboard-card-titles').nth(1);
+        for (const [date, value, units] of [
+            ['2021-06-18', '1.3', 'LEGACY AMOUNT MM'],
+            ['2021-06-19', '0.0', 'RATE MM/H'],
+            ['2021-06-20', '—', 'RATE MM/H'],
+        ]) {
+            await picker.fill(date);
+            await page.locator('#history-cards').waitFor({state: 'visible'});
+            assert.equal(await page.locator('#rain-rate').textContent(), value, date);
+            assert.equal(await label.textContent(), units, date);
+        }
+    });
+
     await startWeb('setup', {WEATHER_ADAPTER: ''});
     await visit('no sources', async (page, openPage, text, requests) => {
         await openPage('/');

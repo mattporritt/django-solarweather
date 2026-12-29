@@ -84,6 +84,8 @@ class EcowittStorageTests(TestCase):
         self.assertEqual(WeatherData.objects.filter(source_id=SOURCE).count(), 2)
         self.assertEqual((late.rain_rate, late.event_rain, late.hourly_rain), (12.7, 10.16, 7.62))
         self.assertEqual((reset.daily_rain, reset.weekly_rain, reset.total_rain), (0, 17.78, 0))
+        self.assertEqual(reset.monthly_rain, 33.02)
+        self.assertEqual(reset.yearly_rain, 63.5)
         self.assertEqual(reset.quality, 'partial')
         self.assertIsNone(reset.indoor_temp)
         self.assertIsNone(reset.upload_interval_seconds)
@@ -96,6 +98,8 @@ class EcowittStorageTests(TestCase):
         self.assertEqual(dated['rain_rate']['latest'], 12.7)
         self.assertEqual(dated['total_rain']['latest'], 76.2)
         self.assertEqual(dated['daily_rain']['latest'], 15.24)
+        self.assertEqual(dated['monthly_rain']['latest'], 33.02)
+        self.assertEqual(dated['yearly_rain']['latest'], 63.5)
 
     def test_live_and_dated_rain_cards_use_the_configured_units(self):
         self.store({'dateutc': '2026-12-29 01:10:23', 'rainratein': '0'})

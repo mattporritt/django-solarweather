@@ -48,6 +48,8 @@ The [tracker](https://github.com/mattporritt/django-solarweather/issues/3) holds
 
 The [WS2910 storage mapping](device-adapters.md#ws2910-storage-mapping) defines the channel names and units for [#12](https://github.com/mattporritt/django-solarweather/issues/12). Use `weather.ecowitt.normalize` and `weather.ecowitt.CHANNELS` to pass decoded uploads through the shared ingestion service. Reuse `weather/test/fixtures/ws2910_reviewed.csv` for the six reviewed messages. Storage tests cover first-write-wins, late observations and synthetic resets. Repeat those checks through the HTTP receiver and verify acknowledged writes after restart before handing off to [#32](https://github.com/mattporritt/django-solarweather/issues/32).
 
+The browser smoke check switches between an archived legacy rain amount, a measured zero rate and an unknown rate with a rate-capable adapter configured for the same source alias. This exercises the dated rain card across a station protocol change.
+
 ## Evidence to leave
 
 - Give the base and tested commit, issue, PR, implementation summary and remaining acceptance criteria.
