@@ -162,6 +162,49 @@ def postgres_io():
         return dict(zip(("pg_hits", "pg_reads", "pg_temp_bytes", "pg_wal_bytes"), cursor.fetchone()))
 
 
+def index_inventory():
+    """Sizes and scans for leaf indexes, rolled up by parent definition."""
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            SELECT parent_table.relname, parent_index.relname,
+                   count(*), sum(pg_relation_size(child.inhrelid))::bigint, sum(stats.idx_scan)::bigint
+            FROM pg_inherits AS child
+            JOIN pg_index AS parent ON parent.indexrelid = child.inhparent
+            JOIN pg_class AS parent_table ON parent_table.oid = parent.indrelid
+            JOIN pg_class AS parent_index ON parent_index.oid = parent.indexrelid
+            JOIN pg_stat_user_indexes AS stats ON stats.indexrelid = child.inhrelid
+            WHERE parent.indrelid IN ('solar_solardata'::regclass, 'weather_weatherdata'::regclass)
+            GROUP BY 1, 2 ORDER BY 1, 2
+        """)
+        fields = ('table', 'index', 'leaf_indexes', 'bytes', 'scans')
+        return [dict(zip(fields, row)) for row in cursor.fetchall()]
+
+
+def daily_peak_plans(timestamp):
+    """Capture the same reporting operation on either side of a change."""
+    from solar.solardata import SolarData
+    from weather.weatherdata import WeatherData
+
+    day = datetime.fromtimestamp(timestamp, SITE)
+    parts = {'year': day.year, 'month': day.month, 'day': day.day}
+    plans = {}
+    for domain, report, metric in (
+        ('solar', SolarData, 'inverter_ac_power'), ('weather', WeatherData, 'indoor_temp'),
+    ):
+        selects = []
+
+        def capture(execute, sql, params, many, context):
+            if sql.startswith('SELECT'):
+                selects.append((0, sql, params))
+            return execute(sql, params, many, context)
+
+        with connection.execute_wrapper(capture):
+            report.get_max(metric, 'day', parts)
+        query, = selects
+        plans[domain] = explain(query)
+    return plans
+
+
 def run_day(args, sources, previous, day):
     stop = midnight(day)
     step = max(args.weather, args.solar)
@@ -196,7 +239,9 @@ def run_day(args, sources, previous, day):
             counts[name] = cursor.fetchone()[0]
         if counts[name] != len(samples(EPOCH, stop, cadence)):
             raise RuntimeError(f"{name} count mismatch")
-    return dict(counts=counts, usage=usage, requests=result, plans={k: explain(v) for k, v in plans.items()})
+    indexes = index_inventory()
+    return dict(counts=counts, usage=usage, requests=result, indexes=indexes,
+                plans={k: explain(v) for k, v in plans.items()}, daily_peak_plans=daily_peak_plans(stop - 1))
 
 
 def growth(days):

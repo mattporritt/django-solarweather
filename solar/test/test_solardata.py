@@ -202,18 +202,12 @@ class SolarDataUnitTestCase(TestCase):
         accum_val = solar_data.get_accumulated(metric, 'year', time_obj)
         self.assertEqual(accum_val, 4020.651527777777)
 
-        # Test month.
-        accum_val = solar_data.get_accumulated(metric, 'month', time_obj)
-        self.assertEqual(accum_val, 19.875)
-
-        # The fixture has October period fields on September timestamps.
-        # The weekly report uses the actual Sunday-to-Sunday timestamp range.
-        accum_val = solar_data.get_accumulated(metric, 'week', time_obj)
-        self.assertIsNone(accum_val)
-
-        # Test day.
-        accum_val = solar_data.get_accumulated(metric, 'day', time_obj)
-        self.assertEqual(accum_val, 14.258333333333335)
+        # Some September samples have October date fields. Each report uses
+        # the actual timestamps, so October is empty and September includes them.
+        for period in ('day', 'week', 'month'):
+            self.assertIsNone(solar_data.get_accumulated(metric, period, time_obj))
+            self.assertEqual(solar_data.get_accumulated(metric, period, {**time_obj, 'month': 9}),
+                             4020.651527777777)
 
     def test_get_trend(self):
         """
@@ -235,7 +229,7 @@ class SolarDataUnitTestCase(TestCase):
         result_data = solar_data.get_trend('grid_power_usage_real', 'day', time_obj)
 
         self.assertEqual(result_data[0][0], 1631855161)
-        self.assertEqual(result_data[-1][0], 1631859241)
+        self.assertEqual(result_data[-1][0], 1631859301)
 
     def test_get_date_range(self):
         """

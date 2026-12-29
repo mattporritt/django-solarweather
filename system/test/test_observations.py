@@ -177,14 +177,14 @@ class ObservationTransactionTests(TransactionTestCase):
         self.store_solar(first, 100)
         self.store_solar(first + timedelta(hours=1), 100)
         self.assertEqual(SolarReporting.get_period_energy('day', time_obj)['inverter_ac_power'], 100)
-        version = SolarPeriodRevision.objects.get(period='day').revision
+        version = SolarPeriodRevision.objects.get(period='day', start=first.date()).revision
         payload = {'dateutc': '2024-02-15 23:00:00', 'tempf': '68'}
         self.client.get(WEATHER_URL, payload)
 
         def committed_values():
             try:
                 return (
-                    SolarPeriodRevision.objects.get(period='day').revision,
+                    SolarPeriodRevision.objects.get(period='day', start=first.date()).revision,
                     SolarReporting.get_period_energy('day', time_obj)['inverter_ac_power'],
                     WeatherReporting.get_latest('outdoor_temp')['outdoor_temp_latest'],
                 )
@@ -264,7 +264,13 @@ class ObservationTransactionTests(TransactionTestCase):
                 write.result(timeout=10)
 
         self.assertEqual(SolarData.objects.count(), 2)
-        self.assertEqual(SolarPeriodRevision.objects.count(), 4)
+        self.assertEqual(
+            set(SolarPeriodRevision.objects.filter(period='day').values_list('start', flat=True)),
+            {
+                (first + timedelta(hours=hour)).astimezone(timezone.utc).date() + timedelta(days=offset)
+                for hour in (0, 1) for offset in (-1, 0, 1)
+            },
+        )
         self.assertEqual(SolarReporting.get_period_energy('day', time_obj)['inverter_ac_power'], 100)
         with override_settings(SOLAR_SOURCE_ID='another-inverter'):
             self.store_solar(first, 200)
@@ -323,20 +329,22 @@ class ObservationTransactionTests(TransactionTestCase):
         self.assertIsNone(week_total(sunday + timedelta(days=7)))
 
     @override_settings(TIME_ZONE='Australia/Melbourne')
-    def test_late_weekly_reading_from_collector_in_a_different_timezone(self):
+    def test_late_reading_from_collector_in_a_different_timezone_revises_day_and_week(self):
         first = datetime(2024, 12, 28, 14, 5, tzinfo=timezone.utc)
         time_obj = {'year': 2024, 'month': 12, 'day': 29}
         self.store_solar(first, 100)
         self.store_solar(first + timedelta(hours=1), 100)
-        self.assertEqual(SolarReporting.get_accumulated('inverter_ac_power', 'week', time_obj), 100)
+        for period in ('day', 'week'):
+            self.assertEqual(SolarReporting.get_accumulated('inverter_ac_power', period, time_obj), 100)
 
         with override_settings(TIME_ZONE='UTC'):
             self.store_solar(first - timedelta(hours=1), 100)
 
-        self.assertEqual(SolarReporting.get_accumulated(
-            'inverter_ac_power', 'week', time_obj, usecache=False,
-        ), 200)
-        self.assertEqual(SolarReporting.get_accumulated('inverter_ac_power', 'week', time_obj), 200)
+        for period in ('day', 'week'):
+            self.assertEqual(SolarReporting.get_accumulated(
+                'inverter_ac_power', period, time_obj, usecache=False,
+            ), 200)
+            self.assertEqual(SolarReporting.get_accumulated('inverter_ac_power', period, time_obj), 200)
 
     def test_commit_during_energy_cache_fill_leaves_next_reader_fresh(self):
         first = datetime(2024, 2, 16, 10, tzinfo=get_default_timezone())

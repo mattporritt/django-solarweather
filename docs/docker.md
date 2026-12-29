@@ -86,6 +86,19 @@ docker compose --profile solar stop scheduler
 
 The scheduler runs one `queryinverter` command at a time and terminates a slow command after `POLL_SECONDS` (default 20). Run a single scheduler per installation. Re-enable it explicitly after stopping it or restarting the Docker daemon. Station uploads need no polling process. A disabled solar adapter causes the scheduler to exit before starting a poll. See the [device adapter guide](device-adapters.md) for source settings, replay and migration guidance.
 
+## Check partition coverage
+
+Run partition maintenance from the installation directory, using the same Compose project and site timezone as the web service. The commands work in weather-only mode. For a new or upgraded database, follow the [repair and rollback procedure](development.md#repair-legacy-and-default-rows), using `docker compose exec -T web` before the Django commands.
+
+Schedule the two commands below daily in the host's job runner during a quiet period. Capture stdout and alert on nonzero exit status, including when the apply step fails. Use the installation directory as the job's working directory.
+
+```sh
+docker compose exec -T web python manage.py createpartitions
+docker compose exec -T web python manage.py createpartitions --check
+```
+
+The check logs uncovered timestamp ranges and default row counts, and fails for actionable gaps or default rows. Run `--repair` during a planned maintenance window after reviewing the audit and backup. See [#18](https://github.com/mattporritt/django-solarweather/issues/18) for integrated scheduling and source health.
+
 ## Maintenance and recovery
 
 - Stop and remove containers while retaining data with `docker compose --profile solar down`. Avoid the `--volumes` flag on a real installation.

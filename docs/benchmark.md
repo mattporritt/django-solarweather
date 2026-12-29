@@ -54,3 +54,27 @@ The full command above yielded 600 successful responses, 24 query plans and no c
 **Missed budgets.** Live weather used 128 queries and cold solar history reached 11 against a target of 10. Warm day-31/day-one p95 exceeded 1.5× for weather history (6.05× single, 2.58× four), single-client solar live (2.01×) and single-client solar history (1.56×). Warm live p95 stayed below 500 ms and cold/history p95 below 2 seconds. Recheck these results with longer runs on the intended hardware.
 
 **Where to investigate.** The day-31 solar live plan returned 133,920 rows in a Merge Append with 2,967 shared block hits. Single-client cold medians were 232.4 ms total, 49.7 ms in SQL execution, 169.3 ms in integration and row conversion, and 0.093 ms constructing the 4,875-byte response. Prioritise reducing raw rows consumed by energy calculations. The slowest day-31 weather history plan touched 27,636 cached blocks to produce one result. Compare that plan with a daily summary before adding indexes.
+
+## Partition pruning and index costs
+
+For [#17](https://github.com/mattporritt/django-solarweather/issues/17), run the same replay on the base and proposed application revisions. Use the current `benchmarks/dashboard.py` in both disposable checkouts to collect the same evidence.
+
+```sh
+python -m benchmarks.dashboard --days 1 31 --clients 1 4 --repeats 5 --check-responses
+```
+
+Each report includes `daily_peak_plans` for the same application-level weather and solar queries and `indexes` with physical leaf sizes and scans grouped by parent index. Scan counts are cumulative estimates from PostgreSQL's statistics collector and can lag. A zero in this workload is insufficient evidence for removing an index. Insert lag is measured from the start of the writer's wave. The solar batch runs first and the weather lag also includes the preceding solar insert.
+
+The 29 December 2026 replay compared base `1ecdfe9` with the #17 change on Apple M4 Pro, PostgreSQL 15.19, Python 3.14 and the default 20-second solar and 60-second weather cadences. Each run returned 400 successful responses. Both databases contained 133,920 solar rows and 44,640 weather rows at day 31.
+
+| Day-31 measure | Base | #17 |
+| --- | ---: | ---: |
+| Daily solar peak relations in plan | 14 | 1 |
+| Daily solar peak shared buffers hit | 112 | 120 |
+| Daily weather peak relations in plan | 2 | 1 |
+| Daily weather peak shared buffers hit | 70 | 3 |
+| Solar / weather leaf index sizes | 69.21 / 35.24 MiB | 69.21 / 35.24 MiB |
+| Solar / weather index definitions with observed scans | 3 / 3 | 2 / 2 |
+| Solar / weather p95 insert lag | 3.82 / 6.65 ms | 3.85 / 6.09 ms |
+
+The daily solar plan switched from the calendar-day index to the timestamp index. The daily weather plan used the indoor-temperature index after pruning the default. The replay keeps the existing indexes. At day 31, four-client cold solar history p95 varied from 454 to 508 ms, and warm weather-live growth still exceeded 1.5× in both runs. These synthetic measurements establish pruning and describe the sampled index and insert costs. The shared-host soak remains a release check.
