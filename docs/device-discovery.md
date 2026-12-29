@@ -10,7 +10,7 @@ The WS69 outdoor array reports to the WS2910 console. Configure the **console** 
 
 Use the [temporary receiver](../tools/ecowitt_probe.py) on the host, independently of Django and Docker. It accepts form-encoded HTTP POSTs at `/ecowitt` from one IPv4 address. It prints selected numeric observations and the UTC timestamp without saving requests. Unknown fields, station identifiers and passkeys are excluded. This is a hypothesis to test on the console. It is **not** a production ingestion endpoint.
 
-1. Note firmware, available protocol options and the existing custom destination privately. Keep photos, identifiers and credentials out of GitHub. If a custom service is already active, schedule the trial so a temporary interruption is acceptable.
+1. Record the installed console firmware version, available upload protocols and available interval settings. Save the current custom destination and enable state privately so you can restore them. Keep photos, identifiers and credentials out of GitHub. If a custom service is already active, schedule the trial so a temporary interruption is acceptable.
 2. Choose a host on the same trusted network. Limit access to the console. Run the following with the host and station addresses from your local network. A source address check is no substitute for network access control. Do not expose this HTTP service to the internet.
 
    ```sh
@@ -18,8 +18,11 @@ Use the [temporary receiver](../tools/ecowitt_probe.py) on the host, independent
    ```
 
 3. In the Ecowitt app, open the console's **Others → DIY Upload Servers → Customized** settings, or use **Weather Services** in its web interface. Select the Ecowitt format. Enter the receiving host address, port `8765` and path `/ecowitt`. If the app inserts the first slash, enter `ecowitt`. Try 60 seconds. See the [custom upload instructions](https://www.home-assistant.io/integrations/ecowitt/#configuration) for variations between interfaces.
-4. Compare the three reported samples with the console. Check the UTC timestamp, received intervals, indoor and outdoor temperature, wind, pressure, UV, radiation and rainfall units. Check that zeroes survive and absent fields stay absent. The receiver sends HTTP 200 with `success`. Record whether the console repeats the same observation. Do not infer a rain rate from a running total.
-5. The receiver exits after three accepted uploads or five minutes. Restore the previous custom server setting immediately after the trial. Verify normal reporting resumes. If no uploads arrive, check the firmware, selected protocol, local routing, path and receiver addresses before proposing a fallback. Avoid logging raw requests.
+4. In the first run, the receiver responds to valid uploads with HTTP 200 and the text `success`. Compare the three samples with simultaneous console readings. Use `interval_seconds` for measured arrival cadence and compare the reported `dateutc` with the console time converted to UTC. Record the units, including Fahrenheit, inHg, mph, inches and W/m² where the values and field names support them. Record which indoor channels, absolute and relative pressure, rain rate and totals, UV and solar radiation are present. Preserve absent keys and measured zeroes in the examples. Keep rain rate and running totals separate.
+5. After establishing normal delivery, repeat the receiver command with `--reject-first` while the console still points at the trial destination. It returns HTTP 503 with the text `retry trial` once for the first valid upload, then HTTP 200 for the next two. Compare the `dateutc` on the 503 row with those on later rows to see whether the rejected observation reappears. Each `interval_seconds` measures the time since the preceding valid upload. To estimate the replay delay, add those intervals from the row after the 503 through the matching replay row, inclusive. For example, if a newer observation arrives after 0.12 seconds and the replay follows 0.30 seconds later, the delay from rejection is about 0.42 seconds. A newer observation establishes that reporting resumed. If the rejected timestamp is missing or no repeat is seen, record that limit and the length of the observation window.
+6. Each run ends after three valid uploads or a five-minute wait. Stop the receiver and restore the previous custom destination and enable state immediately after the trial, including after a timeout. Verify normal reporting resumes. If no uploads arrive, check firmware, protocol, local routing, path and receiver addresses before evaluating a fallback.
+
+Keep any local trial output in `_smoke_test/issue-5/`. Review it before sharing. For #5, report the installed firmware, protocol and interval choices, measured cadence, successful request method/path/content type, receiver response, retry result and restoration outcome. Attach reviewed normal and partial field examples with timestamps, field names, units and zeroes intact. Use an observed partial sample if one occurs. Record it as pending if every observed upload is complete. Keep addresses, passkeys, IDs and raw requests private.
 
 For a local check with synthetic data, run `python3 -m unittest discover -s tools`. To exercise the command itself, run `python3 tools/ecowitt_probe.py` without arguments and use a second terminal on the same host.
 
@@ -29,7 +32,20 @@ for value in 68 69 70; do
 done
 ```
 
-**Decision pending.** Save reviewed, sanitised normal and partial samples and confirm acknowledgement behaviour before implementing [#12](https://github.com/mattporritt/django-solarweather/issues/12). The legacy GET handler at `/weatherstation/` assumes the older station's fields. It cannot receive this trial.
+To check replay timing, start a new receiver with `--reject-first` and send these synthetic uploads in order. The response codes are 503, 200 and 200. The final row repeats the rejected timestamp. Add the second and third rows' `interval_seconds` to estimate the delay.
+
+```sh
+for observation in '00:10:00' '00:11:00' '00:10:00'; do
+  curl -sS -o /dev/null -w '%{http_code}\n' \
+    --data-urlencode "dateutc=2026-12-28 $observation" --data 'tempf=68.0' \
+    http://127.0.0.1:8765/ecowitt
+  sleep 1
+done
+```
+
+**Hardware blocker.** This repository has synthetic loopback evidence. The physical WS2910 trial is pending operator access to the installed console. [#12](https://github.com/mattporritt/django-solarweather/issues/12) needs the verified payload, cadence and acknowledgement behaviour. The legacy GET handler at `/weatherstation/` expects the older station's fields.
+
+**Fallback if customised upload is unavailable.** Ecowitt lists the GW1100 as a supported device for its [local HTTP polling integration](https://github.com/Ecowitt/ha-ecowitt-iot#usage), and the [WS69 manual](https://oss.ecowitt.net/uploads/20250409/WS69250403.pdf#page=15) lists that gateway as a compatible receiver. Evaluate a region-matched GW1100 with the WS69 and read it over the LAN. This adds a gateway and a poller or bridge, and the gateway's indoor and pressure readings describe its own location. Check field coverage, sample timing and firmware compatibility before choosing it. Ecowitt lists the WS2910 for push uploads in its compatibility matrix.
 
 ## Solis and grid measurements
 
