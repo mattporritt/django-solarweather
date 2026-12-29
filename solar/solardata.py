@@ -22,14 +22,14 @@
 # @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
 # ==============================================================================
 
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, timedelta
 from itertools import pairwise
 from django.utils.timezone import get_default_timezone
 from django.db import transaction
 from django.db.models import Max
 from system.freshness import observation_status
 from system.conversion import UnitConversion
-from system.history import date_range
+from system.history import date_range, period_bounds, period_readings
 from system.models import SolarPeriodRevision
 from system.observations import adapter_path, readings, solar_period_start, source_id
 from django.core.cache import cache
@@ -147,7 +147,7 @@ class SolarData:
                 source_id=alias, period=period, start=start,
             ).values_list('revision', flat=True).first()
             tz = get_default_timezone()
-            key = ':'.join(map(str, ('solar-energy-v3', alias, tz, period, start, revision, *metrics)))
+            key = ':'.join(map(str, ('solar-energy-v4', alias, tz, period, start, revision, *metrics)))
             try:
                 if (cached := cache.get(key)) is not None:
                     return cached
@@ -155,18 +155,8 @@ class SolarData:
                 logger.warning('Unable to read solar energy cache.', exc_info=True)
 
         rows = readings('solar').values('time_stamp', *metrics).order_by('time_stamp', 'id')
-        if period == 'week':
-            tz = get_default_timezone()
-            lower = datetime.combine(start, time.min, tz)
-            upper = datetime.combine(start + timedelta(days=7), time.min, tz)
-            rows = rows.filter(time_stamp__gte=int(lower.timestamp()), time_stamp__lt=int(upper.timestamp()))
-        else:
-            filters = {'time_year': year}
-            if period in ('day', 'month'):
-                filters['time_month'] = month
-            if period == 'day':
-                filters['time_day'] = day
-            rows = rows.filter(**filters)
+        lower, upper = period_bounds(start, period, get_default_timezone())
+        rows = rows.filter(time_stamp__gte=lower, time_stamp__lt=upper)
 
         totals = {metric: SolarData.get_accumulated_area(rows, metric, 'time_stamp') for metric in metrics}
         if period == 'day' and metrics == SolarData.accumulated_metrics:
@@ -206,30 +196,10 @@ class SolarData:
         :return: The trend data.
         """
 
-        trend_year = time_obj['year']
-        trend_month = time_obj['month']
-        trend_day = time_obj['day']
-
-        trend_data = {}
-
-        # TODO: decide if this needs to be cached.
-        if period == 'year':
-            trend_data = readings('solar').values_list('time_stamp', metric) \
-                .filter(time_year=trend_year) \
-                .order_by('time_stamp') \
-                .all()
-        elif period == 'month':
-            trend_data = readings('solar').values_list('time_stamp', metric) \
-                .filter(time_year=trend_year, time_month=trend_month) \
-                .order_by('time_stamp') \
-                .all()
-        elif period == 'day':
-            trend_data = readings('solar').values_list('time_stamp', metric) \
-                .filter(time_year=trend_year, time_month=trend_month, time_day=trend_day) \
-                .order_by('time_stamp') \
-                .all()
-
-        return list(trend_data)
+        if period not in ('year', 'month', 'day'):
+            return []
+        rows = period_readings(readings('solar'), period, time_obj)
+        return list(rows.order_by('time_stamp').values_list('time_stamp', metric))
 
     @staticmethod
     def get_data(timestamp: int = 0) -> dict:
@@ -298,11 +268,9 @@ class SolarData:
 
     @staticmethod
     def get_max(metric: str, period: str, time_obj: dict):
-        fields = {'year': ('year',), 'month': ('year', 'month'), 'day': ('year', 'month', 'day')}.get(period)
-        if fields is None:
+        if period not in ('year', 'month', 'day'):
             return {}
-        filters = {f'time_{field}': time_obj[field] for field in fields}
-        return readings('solar').filter(**filters).aggregate(Max(metric))
+        return period_readings(readings('solar'), period, time_obj).aggregate(Max(metric))
 
     @staticmethod
     def get_history(timestamp: int) -> dict:
@@ -319,9 +287,8 @@ class SolarData:
         energy = {period: SolarData.get_period_energy(period, date_object) for period in ('day', 'week', 'month')}
         result_data = {'energy_balance': {'day': energy['day']['surplus']}}
 
-        peaks = readings('solar').filter(
-            time_year=date_object['year'], time_month=date_object['month'], time_day=date_object['day'],
-        ).aggregate(*(Max(metric) for metric in SolarData.solar_metrics))
+        day = period_readings(readings('solar'), 'day', date_object)
+        peaks = day.aggregate(*(Max(metric) for metric in SolarData.solar_metrics))
 
         for metric in SolarData.solar_metrics:
             result_data[metric] = {}

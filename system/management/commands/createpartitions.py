@@ -22,119 +22,194 @@
 # @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
 # ==============================================================================
 
-from django.core.management.base import BaseCommand
-from django.utils.module_loading import import_string
-from django.db.utils import ProgrammingError
-from django.db import connection
-from django.db.models import Max, Min
 from datetime import datetime
-from dateutil import relativedelta
-import calendar
+import re
+
+from django.core.management.base import BaseCommand, CommandError
+from django.db import connection, transaction
+from django.utils import timezone
+from psycopg import sql
+
+from solar.models import SolarData
+from system.history import period_bounds, shift_month
+from weather.models import WeatherData
+
+
+# PostgreSQL deparses finite single-integer bounds with optional quotes.
+RANGE_BOUND = re.compile(r"FOR VALUES FROM \('?(-?\d+)'?\) TO \('?(-?\d+)'?\)")
+MAINTENANCE_LOCK = (173510039, 17)
+
+
+def month_at(timestamp, tz):
+    return datetime.fromtimestamp(timestamp, tz).date().replace(day=1)
+
+
+def partitions(cursor, parent):
+    cursor.execute("""
+        SELECT child.relname, ns.nspname, child.relkind, pg_get_expr(child.relpartbound, child.oid)
+        FROM pg_inherits
+        JOIN pg_class AS child ON child.oid = inhrelid
+        JOIN pg_namespace AS ns ON ns.oid = child.relnamespace
+        WHERE inhparent = %s::regclass
+    """, [parent])
+    default = None
+    ranges = {}
+    for name, schema, kind, bound in cursor.fetchall():
+        child = sql.Identifier(schema, name).as_string()
+        if kind != 'r':
+            raise CommandError(f'{parent}: unsupported partition type for {child}.')
+        if bound == 'DEFAULT':
+            default = child
+        elif match := RANGE_BOUND.fullmatch(bound):
+            ranges[tuple(map(int, match.groups()))] = child
+        else:
+            raise CommandError(f'{parent}: unsupported bounds for {child}: {bound}.')
+    if default is None:
+        raise CommandError(f'{parent}: expected a default partition.')
+    return default, ranges
+
+
+def uncovered(ranges, start, end):
+    """Yield gaps within the audit horizon, including partial months."""
+    for lower, upper in sorted(ranges):
+        if start < lower:
+            yield start, lower
+        start = max(start, upper)
+    if start < end:
+        yield start, end
 
 
 class Command(BaseCommand):
-    help = 'Creates table partitions. Will create partitions for all un-partitioned data plus a month in the future.'
-
-    # Models to create partitions for.
-    partition_models = [
-        'solar.models.SolarData',
-        'weather.models.WeatherData',
-    ]
+    help = 'Audit and maintain exact monthly partitions for both observation tables.'
 
     def add_arguments(self, parser):
-        parser.add_argument(
-            "--dry",
-            "-d",
-            action="store_true",
-            help="When specified, no partitions will be created. Just a simulation.",
-            required=False,
-            default=False,
-        )
+        mode = parser.add_mutually_exclusive_group()
+        mode.add_argument('--dry', '--dry-run', '-d', action='store_true', help='Print the plan without writing.')
+        mode.add_argument('--check', action='store_true', help='Audit and fail if maintenance is needed.')
+        mode.add_argument('--repair', action='store_true', help='Move default rows and replace legacy ranges.')
 
-    def handle(self, dry: bool, *args, **kwargs):
-        self.stdout.write('Gathering data on partitions to create...')
+    def handle(self, *args, dry, check, repair, **options):
+        audit = dry or check
+        tz = timezone.get_default_timezone()
+        current = timezone.localdate(timezone=tz).replace(day=1)
+        pending = False
+        with transaction.atomic(), connection.cursor() as cursor:
+            if audit:
+                cursor.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
+            cursor.execute("SET LOCAL lock_timeout = '5s'")
+            cursor.execute('SELECT pg_try_advisory_xact_lock(%s, %s)', MAINTENANCE_LOCK)
+            if not cursor.fetchone()[0]:
+                raise CommandError('Another partition maintenance command is running.')
 
-        partition_list = []
-        current_month = datetime.now().month
-        current_year = datetime.now().year
-        next_month_obj = datetime.today() + relativedelta.relativedelta(months=1)
-        next_month = next_month_obj.month
-        next_year = next_month_obj.year
-        next_month_str = str(next_month).zfill(2)
-        next_year_str = str(next_year).zfill(2)
+            for model in (SolarData, WeatherData):
+                parent = connection.ops.quote_name(model._meta.db_table)
+                if not audit:
+                    # Hold through row moves and DDL. Inserts must see either the
+                    # whole old layout or the whole new layout.
+                    cursor.execute(f'LOCK TABLE {parent} IN ACCESS EXCLUSIVE MODE')
+                pending |= self.maintain(cursor, model, parent, current, tz, audit, repair)
 
-        # Loop through the models and get the years that have data.
-        for partition_model in Command.partition_models:
-            model_obj = import_string(partition_model)
-            app_model_name = partition_model.split('.')
-            app_name = app_model_name[0].lower()
-            model_name = app_model_name[2].lower()
+            if check and pending:
+                raise CommandError('Partition maintenance is required. Review the audit above.')
 
-            year_obj = model_obj.objects.values('time_year').distinct()
+    def maintain(self, cursor, model, parent, current, tz, audit, repair):
+        default, existing = partitions(cursor, parent)
+        cursor.execute(f"""
+            SELECT date_trunc('month', to_timestamp(time_stamp) AT TIME ZONE %s)::date, count(*)
+            FROM ONLY {default} GROUP BY 1 ORDER BY 1
+        """, [tz.key])
+        default_months = dict(cursor.fetchall())
+        default_count = sum(default_months.values())
+        months = {current, shift_month(current), *default_months}
+        legacy = {}
+        for bounds, child in sorted(existing.items()):
+            lower, upper = bounds
+            month = month_at(lower, tz)
+            if period_bounds(month, 'month', tz) != bounds:
+                legacy[bounds] = child
+                last = month_at(upper - 1, tz)
+                while month <= last:
+                    months.add(month)
+                    month = shift_month(month)
 
-            for year in year_obj:
-                # Then get the months that have data.
-                month_obj = model_obj.objects.values('time_month').distinct()
-                for month in month_obj:
-                    # Then get the max and min value for each month.
-                    min_value = model_obj.objects \
-                        .filter(time_year=year['time_year'], time_month=month['time_month']) \
-                        .aggregate(Min('time_stamp'))
+        wanted = {period_bounds(month, 'month', tz): month for month in months}
+        missing = {bounds: month for bounds, month in sorted(wanted.items()) if bounds not in existing}
+        start = min(lower for lower, _ in existing.keys() | wanted.keys())
+        end = max(upper for _, upper in existing.keys() | wanted.keys())
 
-                    # If the month we are processing is the current month,
-                    # get the timestamp for the end of the month for the max.
-                    if (year['time_year'] == current_year) and (month['time_month'] == current_month):
-                        month_range = calendar.monthrange(year['time_year'], month['time_month'])
-                        max_value = {
-                            'time_stamp__max': int(datetime(
-                                year['time_year'],
-                                month['time_month'],
-                                month_range[1],
-                                23, 59, 59).timestamp())
-                        }
-                    else:
-                        max_value = model_obj.objects \
-                            .filter(time_year=year['time_year'], time_month=month['time_month']) \
-                            .aggregate(Max('time_stamp'))
+        self.stdout.write(f'{parent}: default rows={default_count}, timezone={tz.key}')
+        for month, count in default_months.items():
+            self.stdout.write(f'  default month {month:%Y-%m}: {count} row(s)')
+        for lower, upper in uncovered(existing, start, end):
+            self.stdout.write(f'  uncovered [{lower}, {upper})')
+        for (lower, upper), child in legacy.items():
+            overlaps = ', '.join(f'{month:%Y-%m}' for (start, end), month in missing.items()
+                                 if start < upper and lower < end)
+            self.stdout.write(f'  legacy {child} [{lower}, {upper}) overlaps planned {overlaps}')
+        for (lower, upper), month in missing.items():
+            self.stdout.write(f'  planned {month:%Y-%m} [{lower}, {upper})')
 
-                    if (max_value['time_stamp__max'] is not None) and (min_value['time_stamp__min'] is not None):
-                        partition_dict = {
-                            'model': model_obj,
-                            'name': '{}_{:02d}'.format(year['time_year'], month['time_month']),
-                            'from_values': min_value['time_stamp__min'],
-                            'to_values': max_value['time_stamp__max']
-                        }
-                        partition_list.append(partition_dict)
+        if audit:
+            return bool(missing or default_count)
+        if not missing:
+            if repair and default_count:
+                raise CommandError(f'{parent}: default rows remain despite full month coverage.')
+            return False
+        if not repair:
+            upcoming = {current, shift_month(current)}
+            missing = {bounds: month for bounds, month in missing.items() if month in upcoming}
+            if any(month in default_months or any(left < upper and lower < right for left, right in legacy)
+                   for (lower, upper), month in missing.items()):
+                raise CommandError(f'{parent}: review --dry-run and use --repair to provision the upcoming ranges.')
+            if missing:
+                self.apply(cursor, model, parent, default, 0, (), missing)
+            return bool(missing)
 
-            # Create partition for next month.
-            month_range = calendar.monthrange(next_year, next_month)
-            max_value = int(datetime(
-                next_year,
-                next_month,
-                month_range[1],
-                23, 59, 59).timestamp())
-            min_value = int(datetime(
-                next_year,
-                next_month,
-                1,
-                0, 0, 0).timestamp())
+        self.apply(cursor, model, parent, default, default_count, legacy.values(), missing)
+        return True
 
-            partition_dict = {
-                'model': model_obj,
-                'name': '{}_{}'.format(next_year_str, next_month_str.zfill(2)),
-                'from_values': min_value,
-                'to_values': max_value
-            }
-            partition_list.append(partition_dict)
+    def apply(self, cursor, model, parent, default, default_count, legacy, missing):
+        staged = default_count or legacy
+        expected = default_count
+        if staged:
+            # Use the parent's column order for every copy, including child
+            # tables attached with a different physical column order.
+            cursor.execute("""
+                SELECT string_agg(quote_ident(attname), ', ' ORDER BY attnum)
+                FROM pg_attribute
+                WHERE attrelid = %s::regclass AND attnum > 0 AND NOT attisdropped AND attgenerated = ''
+            """, [parent])
+            columns = cursor.fetchone()[0]
+            cursor.execute(f'CREATE TEMP TABLE partition_rows ON COMMIT DROP AS '
+                           f'SELECT {columns} FROM {parent} WITH NO DATA')
+            cursor.execute(f"""
+                WITH moved AS (DELETE FROM ONLY {default} RETURNING {columns})
+                INSERT INTO pg_temp.partition_rows SELECT {columns} FROM moved
+            """)
+            if cursor.rowcount != default_count:
+                raise CommandError(f'{parent}: default row count changed during the move.')
+            for child in legacy:
+                cursor.execute(f'ALTER TABLE {parent} DETACH PARTITION {child}')
+                cursor.execute(f'INSERT INTO pg_temp.partition_rows SELECT {columns} FROM ONLY {child}')
+                copied = cursor.rowcount
+                cursor.execute(f'SELECT count(*) FROM ONLY {child}')
+                if cursor.fetchone()[0] != copied:
+                    raise CommandError(f'{parent}: legacy row count changed during the move.')
+                expected += copied
+                cursor.execute(f'DROP TABLE {child}')
 
-        # Exit early if dry run.
-        if dry:
-            print(partition_list)
-            return
+        with connection.schema_editor(atomic=False) as editor:
+            for (lower, upper), month in missing.items():
+                editor.add_range_partition(model, f'{month:%Y_%m}', lower, upper)
 
-        self.stdout.write('Creating partitions')
-        for partition in partition_list:
-            try:
-                connection.schema_editor().add_range_partition(**partition)
-            except ProgrammingError:
-                continue
+        self.stdout.write(f'  created {len(missing)} partition(s)')
+
+        if staged:
+            cursor.execute(f'INSERT INTO {parent} ({columns}) SELECT {columns} FROM pg_temp.partition_rows')
+            if cursor.rowcount != expected:
+                raise CommandError(f'{parent}: restored row count differs from the staged count.')
+            cursor.execute(f'SELECT count(*) FROM ONLY {default}')
+            if cursor.fetchone()[0]:
+                raise CommandError(f'{parent}: some staged rows still route to the default.')
+            cursor.execute('DROP TABLE pg_temp.partition_rows')
+            self.stdout.write(f'  moved {expected} row(s)')

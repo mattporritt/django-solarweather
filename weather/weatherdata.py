@@ -25,7 +25,7 @@
 from django.db.models import Max, Min
 from system.freshness import observation_status
 from system.conversion import UnitConversion
-from system.history import date_range
+from system.history import date_range, period_readings
 from system.observations import WEATHER_CHANNELS, readings, source_id
 from datetime import datetime, timedelta
 from django.utils.timezone import get_default_timezone
@@ -61,13 +61,9 @@ class WeatherData:
 
     @staticmethod
     def _period_extremum(aggregate, metric, period, time_obj):
-        fields = {'year': ('year',), 'month': ('year', 'month'), 'day': ('year', 'month', 'day')}.get(period)
-        if fields is None:
+        if period not in ('year', 'month', 'day'):
             return {}
-        parts = {field: time_obj[field] for field in fields}
-        start = datetime(**{'month': 1, 'day': 1, **parts}, tzinfo=get_default_timezone())
-        filters = {f'time_{field}': value for field, value in parts.items()}
-        return readings('weather').filter(time_stamp__gte=start.timestamp(), **filters).aggregate(aggregate(metric))
+        return period_readings(readings('weather'), period, time_obj).aggregate(aggregate(metric))
 
     @staticmethod
     def get_latest(metric: str) -> dict:
@@ -154,20 +150,14 @@ class WeatherData:
 
         observations = readings('weather')
         latest = observations.order_by('-time_stamp', '-id').values('time_stamp', *WeatherData.weather_metrics).first() or {}
-        midnight = date_object.replace(hour=0, minute=0, second=0, microsecond=0, fold=0)
-        year = observations.filter(
-            time_year=midnight.year, time_stamp__gte=midnight.replace(month=1, day=1).timestamp(),
-        )
-        month = year.filter(time_month=midnight.month, time_stamp__gte=midnight.replace(day=1).timestamp())
-        day = month.filter(time_day=midnight.day, time_stamp__gte=midnight.timestamp())
         aggregates = [
             aggregate(metric)
             for metric in WeatherData.weather_metrics
             for aggregate in (Min, Max)
         ]
         extrema = {
-            label: rows.aggregate(*aggregates)
-            for label, rows in (('daily', day), ('monthly', month), ('yearly', year))
+            label: period_readings(observations, period, time_obj).aggregate(*aggregates)
+            for label, period in (('daily', 'day'), ('monthly', 'month'), ('yearly', 'year'))
         }
         result_data = {}
 
@@ -207,30 +197,10 @@ class WeatherData:
         :return: The trend data.
         """
 
-        trend_year = time_obj['year']
-        trend_month = time_obj['month']
-        trend_day = time_obj['day']
-
-        trend_data = {}
-
-        # TODO: decide if this needs to be cached.
-        if period == 'year':
-            trend_data = readings('weather').values_list('time_stamp', metric) \
-                .filter(time_year=trend_year) \
-                .order_by('time_stamp') \
-                .all()
-        elif period == 'month':
-            trend_data = readings('weather').values_list('time_stamp', metric) \
-                .filter(time_year=trend_year, time_month=trend_month) \
-                .order_by('time_stamp') \
-                .all()
-        elif period == 'day':
-            trend_data = readings('weather').values_list('time_stamp', metric) \
-                .filter(time_year=trend_year, time_month=trend_month, time_day=trend_day) \
-                .order_by('time_stamp') \
-                .all()
-
-        return list(trend_data)
+        if period not in ('year', 'month', 'day'):
+            return []
+        rows = period_readings(readings('weather'), period, time_obj)
+        return list(rows.order_by('time_stamp').values_list('time_stamp', metric))
 
     @staticmethod
     def get_history(timestamp: int) -> dict:

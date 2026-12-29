@@ -181,16 +181,14 @@ def solar_period_start(day, period):
     return day
 
 
-def _revise_solar_periods(alias, local_day, utc_day):
-    # Day, month and year reports use the stored local date. Weekly reports
-    # read timestamp ranges in the reader's timezone. UTC offsets are less
-    # than 24 hours, so the two endpoints cover every possible weekly start.
-    week_starts = {
-        solar_period_start(utc_day + timedelta(days=offset), 'week')
-        for offset in (-1, 1)
-    }
-    periods = [(period, solar_period_start(local_day, period)) for period in ('day', 'month', 'year')]
-    periods.extend(('week', start) for start in sorted(week_starts))
+def _revise_solar_periods(alias, utc_day):
+    # Reports use timestamps in the reader's timezone. An observation can
+    # map to the UTC day or an adjacent local date, depending on the reader.
+    days = [utc_day + timedelta(days=offset) for offset in (-1, 0, 1)]
+    periods = sorted({
+        (period, solar_period_start(day, period))
+        for day in days for period in ('day', 'week', 'month', 'year')
+    })
 
     # Publish revisions in the same commit as the observation. Cache readers
     # in other processes see the change even if the cache backend is down.
@@ -251,5 +249,5 @@ def ingest(domain, alias, channels, sample, received_at):
             source_id=alias, time_stamp=int(observed_at.timestamp()), defaults=values
         )
         if created and domain == 'solar':
-            _revise_solar_periods(alias, local_time.date(), observed_at.date())
+            _revise_solar_periods(alias, observed_at.date())
     return row, created

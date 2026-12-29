@@ -88,3 +88,25 @@ gunicorn --bind 127.0.0.1:8000 solarweather.wsgi:application
 Visit [weather history](http://127.0.0.1:8000/history/) and [solar history](http://127.0.0.1:8000/solar/history/). The [health endpoint](http://127.0.0.1:8000/healthz/) checks database connectivity without contacting devices. Django logs to standard output.
 
 For template or Python changes use `python manage.py runserver --nostatic` to reload code while WhiteNoise serves collected files. After editing `solarweather/staticfiles/jssrc/` or `solarweather/staticfiles/scss/`, rerun the first three build commands and restart the server. Dart Sass and esbuild generate `frontend-dist/`. WhiteNoise processes those bundles and selected images, fonts and Bootstrap files into `static/`. Keep both directories out of version control. Older generated dashboard files under `assets/` are excluded from the build.
+
+## Maintain observation partitions
+
+Use the installation's site `TIME_ZONE`. Run the audit before changing an existing PostgreSQL database.
+
+```sh
+python manage.py createpartitions --dry-run
+python manage.py createpartitions --check
+```
+
+Both commands report the default row count by table and month, uncovered Unix ranges and legacy partitions that overlap the proposed month bounds. A gap between months with no rows is informational. The check exits nonzero if a current or next month is missing, legacy bounds need repair, or rows remain in the default. PostgreSQL enforces nonoverlap between attached partitions.
+
+Run `python manage.py createpartitions` to provision current and next month, including on a fresh installation. Bounds are local midnight at the start of the month through the exclusive start of the next month, converted to Unix seconds. This includes the last second and accounts for DST. An upcoming month obstructed by a legacy range or populated default requires the repair below. The timestamp column still has its existing signed 32-bit range.
+
+### Repair legacy and default rows
+
+1. Run the dry run and check the proposed ranges. Review custom objects on any child tables listed for replacement. The operation recreates the project's standard children and their inherited indexes. Site-specific child grants, triggers, indexes or other objects need a separate plan.
+2. Pause ingestion and take a verified custom-format `pg_dump` of the installation database. Rehearse `pg_restore` into an empty disposable database, including checking fixture or archive counts. Budget disk for staged rows, recreated indexes and WAL. Both parents are locked exclusively during repair, including during the copies.
+3. Run `python manage.py createpartitions --repair`. It replaces sampled legacy ranges, creates month partitions for default rows and routes the staged observations through the parents with their existing IDs and values. It checks moved row counts and requires the defaults to be empty before committing. A competing command exits immediately. The lock wait is bounded to five seconds per acquisition. Errors roll back DDL and row moves across both tables.
+4. Run `--check`, compare row counts, time ranges and representative reports with the pre-repair values, then resume ingestion. Reports use timestamps in the configured site timezone, so a legacy row whose stored calendar fields disagree with its timestamp appears in the timestamp's period.
+
+There is no Django migration. A successful repair keeps the same parent schema and can be read by the prior application release. For a full rollback of the layout, keep writers paused, restore the verified pre-repair dump into a separate database and check its counts and bounds before switching the application back. If ingestion has resumed, keep the repaired database and reconcile subsequent observations before switching.

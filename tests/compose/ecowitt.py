@@ -101,13 +101,22 @@ def main():
                    'AND indoor_temp IS NULL AND rain_rate = 0') == '1'
         verify_dashboards()
 
+        partition_command = [*compose, 'exec', '-T', 'web', 'python', 'manage.py', 'createpartitions']
+        audit = run([*partition_command, '--check'], cwd=ROOT, env=env, capture_output=True, text=True)
+        assert audit.returncode == 1, audit.stderr
+        assert 'uncovered [' in audit.stdout and 'default rows=7' in audit.stdout, audit.stdout
+        run([*partition_command, '--repair'], cwd=ROOT, env=env, check=True)
+        audit = check_output([*partition_command, '--check'], cwd=ROOT, env=env, text=True)
+        assert audit.count('default rows=0') == 2, audit
+        verify_dashboards()
+
         compose_run('exec', '-T', 'web', 'python', 'manage.py', 'shell', '-c',
                     'from django.core.cache import cache; cache.clear()')
         compose_run('up', '-d', '--no-deps', '--force-recreate', '--wait', '--wait-timeout', '150', 'web')
         verify_dashboards()
         assert request('/ecowitt', samples[-1]) == (200, b'success')
         assert sql('SELECT count(*) FROM weather_weatherdata') == '7'
-        print('Ecowitt Compose replay, forced write failure and cold-cache restart passed.')
+        print('Ecowitt Compose replay, partition audit and repair, forced write failure and cold-cache restart passed.')
     finally:
         compose_run('down', '--volumes')
 
