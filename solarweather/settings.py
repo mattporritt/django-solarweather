@@ -21,6 +21,25 @@ ECOWITT_PASSKEY = os.getenv('ECOWITT_PASSKEY', '')
 SOLAR_ADAPTER = os.getenv('SOLAR_ADAPTER')
 SOLAR_SOURCE_ID = os.getenv('SOLAR_SOURCE_ID', 'legacy-fronius')
 
+
+def collection_seconds(name, default, *, minimum=1):
+    try:
+        value = int(os.getenv(name, default))
+    except ValueError:
+        value = 0 if minimum else -1
+    if value < minimum:
+        raise ImproperlyConfigured(f'{name} must be an integer greater than or equal to {minimum}.')
+    return value
+
+
+SOLAR_POLL_SECONDS = collection_seconds('POLL_SECONDS', 20)
+SOLAR_POLL_TIMEOUT_SECONDS = collection_seconds('POLL_TIMEOUT_SECONDS', 20)
+WEATHER_POLL_SECONDS = collection_seconds('WEATHER_POLL_SECONDS', 60)
+WEATHER_POLL_TIMEOUT_SECONDS = collection_seconds('WEATHER_POLL_TIMEOUT_SECONDS', 20)
+WEATHER_PUSH_SECONDS = collection_seconds('WEATHER_PUSH_SECONDS', 60)
+WEATHER_PUSH_JITTER_SECONDS = collection_seconds('WEATHER_PUSH_JITTER_SECONDS', 15, minimum=0)
+PARTITION_TIMEOUT_SECONDS = collection_seconds('PARTITION_TIMEOUT_SECONDS', 60)
+
 DATABASES = {
     'default': {
         'ENGINE': 'psqlextra.backend',

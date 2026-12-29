@@ -23,6 +23,7 @@
 # ==============================================================================
 
 import logging
+import time
 from urllib.parse import parse_qsl
 
 from django.db import DatabaseError, transaction
@@ -31,7 +32,8 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.debug import sensitive_post_parameters, sensitive_variables
 from django.views.decorators.http import require_GET
 
-from system.observations import AdapterUnavailable, InvalidObservation, adapter_class, collect
+from system.collection_status import collect_push, reject_push
+from system.observations import AdapterUnavailable, InvalidObservation, adapter_class
 from weather.adapters import EcowittAccessDenied, EcowittWeatherAdapter
 
 
@@ -43,14 +45,19 @@ FORM_CONTENT_TYPE = 'application/x-www-form-urlencoded'
 
 @require_GET
 def index(request):
+    started = time.monotonic()
     try:
         if issubclass(adapter_class('weather'), EcowittWeatherAdapter):
             raise AdapterUnavailable
-        collect('weather', 'push', request.GET)
+        collect_push(request.GET, started)
     except AdapterUnavailable:
         return HttpResponse('Source unavailable', status=404, content_type='text/plain')
     except InvalidObservation:
+        reject_push(started, 'invalid_reading')
         return HttpResponse('Invalid observation', status=400, content_type='text/plain')
+    except DatabaseError:
+        reject_push(started, 'storage_error')
+        return HttpResponse('Storage unavailable', status=503, content_type='text/plain')
     return HttpResponse('success', content_type='text/plain')
 
 
@@ -59,6 +66,7 @@ def index(request):
 @sensitive_post_parameters()
 @sensitive_variables()
 def ecowitt_upload(request):
+    started = time.monotonic()
     try:
         if not issubclass(adapter_class('weather'), EcowittWeatherAdapter):
             raise AdapterUnavailable
@@ -92,14 +100,15 @@ def ecowitt_upload(request):
     try:
         # Acknowledge only after the outermost transaction, including on
         # installations that enable ATOMIC_REQUESTS.
-        with transaction.atomic(durable=True):
-            collect('weather', 'push', payload)
+        collect_push(payload, started, durable=True)
     except EcowittAccessDenied:
         return HttpResponse('Access denied', status=403, content_type='text/plain')
     except InvalidObservation:
+        reject_push(started, 'invalid_reading')
         return HttpResponse('Invalid observation', status=400, content_type='text/plain')
     except DatabaseError:
         logger.error('Ecowitt observation could not be committed.')
+        reject_push(started, 'storage_error')
         return HttpResponse('Storage unavailable', status=503, content_type='text/plain')
 
     return HttpResponse('success', content_type='text/plain')

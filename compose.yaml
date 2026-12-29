@@ -33,6 +33,12 @@ x-app: &app
     SOLAR_SOURCE_ID: ${SOLAR_SOURCE_ID-legacy-fronius}
     SOLAR_API: ${SOLAR_API:-}
     POLL_SECONDS: ${POLL_SECONDS:-20}
+    POLL_TIMEOUT_SECONDS: ${POLL_TIMEOUT_SECONDS:-20}
+    WEATHER_POLL_SECONDS: ${WEATHER_POLL_SECONDS:-60}
+    WEATHER_POLL_TIMEOUT_SECONDS: ${WEATHER_POLL_TIMEOUT_SECONDS:-20}
+    WEATHER_PUSH_SECONDS: ${WEATHER_PUSH_SECONDS:-60}
+    WEATHER_PUSH_JITTER_SECONDS: ${WEATHER_PUSH_JITTER_SECONDS:-15}
+    PARTITION_TIMEOUT_SECONDS: ${PARTITION_TIMEOUT_SECONDS:-60}
   depends_on:
     db:
       condition: service_healthy
@@ -83,9 +89,8 @@ services:
 
   scheduler:
     <<: *app
-    profiles: [solar]
-    command: ["python", "docker/poll-inverter.py"]
-    restart: on-failure:3
+    command: ["python", "manage.py", "runcollector"]
+    restart: unless-stopped
     cpus: ${SCHEDULER_CPUS:-0.5}
     mem_limit: ${SCHEDULER_MEMORY:-256m}
 

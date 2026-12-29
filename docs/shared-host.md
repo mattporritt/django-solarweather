@@ -20,7 +20,7 @@ COMPOSE_PROJECT_NAME=solarweather
 DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1,weather.example.test
 ```
 
-Keep the host header from the incoming request. The container health check needs `127.0.0.1`. Leave the database, cache, migrations and optional scheduler private. Choose limits after measuring available CPU, memory and disk I/O during busy periods. Schedule backfills and benchmarks away from peak activity. [#22](https://github.com/mattporritt/django-solarweather/issues/22) covers the deployment trial.
+Keep the host header from the incoming request. The container health check needs `127.0.0.1`. Leave the database, cache, migrations, scheduler and `/source-health/` private. Choose limits after measuring available CPU, memory and disk I/O during busy periods. Schedule backfills and benchmarks away from peak activity. [#22](https://github.com/mattporritt/django-solarweather/issues/22) covers the deployment trial.
 
 ### Option A. Host reverse proxy
 

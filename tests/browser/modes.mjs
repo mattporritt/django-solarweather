@@ -87,13 +87,14 @@ async function stop(process) {
 }
 
 // Use the same loopback address before and after the outage, with no meter attached.
-async function startInverter(port, watts, ageSeconds = 0) {
-    const server = createServer((request, response) => {
+async function startInverter(port, watts, ageSeconds = 0, beforeReading = async () => {}) {
+    const server = createServer(async (request, response) => {
         const path = new URL(request.url, 'http://127.0.0.1').pathname;
         if (path !== '/solar_api/v1/GetInverterRealtimeData.cgi') {
             response.writeHead(404).end();
             return;
         }
+        await beforeReading();
         const timestamp = new Date(Date.now() - ageSeconds * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
         response.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({
             Head: {Timestamp: timestamp, Status: {Code: 0}},
@@ -110,6 +111,7 @@ let clusterStarted = false;
 let browser;
 let web;
 let scheduler;
+let replica;
 let inverter;
 let base;
 
@@ -235,7 +237,7 @@ for payload in (
     inverter = await startInverter(0, 0, 360);
     const port = inverter.address().port;
     const solar = {SOLAR_ADAPTER: solarAdapter, SOLAR_API: `127.0.0.1:${port}`};
-    scheduler = await launch('scheduler', ['docker/poll-inverter.py'], {
+    scheduler = await launch('scheduler', ['manage.py', 'runcollector'], {
         ...solar, WEATHER_ADAPTER: '', POLL_SECONDS: '3', CACHE_DIR: join(work, 'collector-cache'),
     });
     await startWeb('solar', {...solar, WEATHER_ADAPTER: ''});
@@ -254,7 +256,7 @@ for payload in (
     await closeServer(inverter);
     inverter = undefined;
     await until('Scheduler did not report the inverter outage.', async () =>
-        (await readFile(scheduler.log, 'utf8')).includes('Fronius returned no usable measurements.'));
+        (await readFile(scheduler.log, 'utf8')).includes('device_unavailable'));
     await startWeb('combined', solar);
     const timestamp = new Date().toISOString().slice(0, 19).replace('T', ' ');
     const upload = await fetch(base + '/weatherstation/updateweatherstation.php?' +
@@ -279,6 +281,40 @@ for payload in (
     });
 
     await stop(scheduler);
+    await closeServer(inverter);
+    let slowReads = 0;
+    inverter = await startInverter(port, 500, 0, async () => {
+        slowReads++;
+        await delay(1500);
+    });
+    const shortTimeout = {...solar, WEATHER_ADAPTER: '', POLL_SECONDS: '3', POLL_TIMEOUT_SECONDS: '1'};
+    scheduler = await launch('scheduler-slow', ['manage.py', 'runcollector'], shortTimeout);
+    replica = await launch('scheduler-replica', ['manage.py', 'runcollector'], shortTimeout);
+
+    async function schedulerHealth() {
+        const response = await fetch(base + '/source-health/');
+        assert.equal(response.status, 200);
+        return (await response.json()).sources.solar;
+    }
+
+    await until('The slow poll did not time out.', async () => (await schedulerHealth()).error === 'timeout');
+    assert.equal(slowReads, 1, 'Only one scheduler may poll during the first deadline');
+    assert.equal((await fetch(base + '/healthz/')).status, 200);
+    await until('The next poll did not start after backoff.', () => slowReads >= 2);
+    assert.equal(slowReads, 2);
+    await Promise.all([stop(scheduler), stop(replica)]);
+    assert.equal((await schedulerHealth()).error, 'interrupted');
+    await closeServer(inverter);
+    inverter = await startInverter(port, 600);
+    scheduler = await launch('scheduler-restarted', ['manage.py', 'runcollector'], shortTimeout);
+    await waitForPower(600);
+    const recovered = await schedulerHealth();
+    assert.ok(recovered.last_success_at);
+    assert.equal(recovered.error, null);
+    assert.equal(slowReads, 2);
+    await stop(scheduler);
+    console.log('Scheduler replicas, timeout, shutdown and restart passed.');
+
     async function data(dashboard, dated = false) {
         const query = new URLSearchParams({dashboard});
         if (dated) {
@@ -322,7 +358,7 @@ for domain, metric, unit, hour, value in ${JSON.stringify(samples)}:
     assert.equal(warm[0].observation.source_id, 'legacy-weather');
     assert.equal(warm[1].observation.source_id, 'browser-inverter');
     assert.equal(warm[0].outdoor_temp.latest, 0);
-    assert.equal(warm[1].inverter_ac_power.latest, 250);
+    assert.equal(warm[1].inverter_ac_power.latest, 600);
     assert.equal(warm[2].outdoor_temp.latest, 20);
     assert.equal(warm[2].outdoor_temp.daily_max, 30);
 
@@ -355,7 +391,7 @@ with patch.object(SolarData, 'get_accumulated_area', side_effect=AssertionError(
     assert.equal((await fetch(base + '/dataajax/?dashboard=solar')).status, 404);
     console.log('Durable reports passed across separate collector caches, restart, and rebuild.');
 } finally {
-    await Promise.allSettled([browser?.close(), stop(web), stop(scheduler), inverter && closeServer(inverter)]);
+    await Promise.allSettled([browser?.close(), stop(web), stop(scheduler), stop(replica), inverter && closeServer(inverter)]);
     if (clusterStarted) {
         await pg('pg_ctl', '-w', '-m', 'fast', 'stop');
     }

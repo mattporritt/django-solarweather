@@ -25,10 +25,10 @@ Set these values in the private `.env` or export them for local Django. An expli
 | --- | --- | --- | --- | --- |
 | Weather only, legacy station | `weather.adapters.LegacyWeatherAdapter` | Empty | Empty | `docker compose up -d --build --wait` |
 | Weather only, Ecowitt station | `weather.adapters.EcowittWeatherAdapter` | Empty | Empty | `docker compose up -d --build --wait` |
-| Solar only | Empty | `solar.adapters.FroniusAdapter` | `inverter.example` | `docker compose --profile solar up -d --build --wait` |
-| Combined | `weather.adapters.LegacyWeatherAdapter` | `solar.adapters.FroniusAdapter` | `inverter.example` | `docker compose --profile solar up -d --build --wait` |
+| Solar only | Empty | `solar.adapters.FroniusAdapter` | `inverter.example` | `docker compose up -d --build --wait` |
+| Combined | `weather.adapters.LegacyWeatherAdapter` | `solar.adapters.FroniusAdapter` | `inverter.example` | `docker compose up -d --build --wait` |
 
-When you disable solar on an existing Compose installation, run `docker compose --profile solar stop scheduler` before restarting with the new settings. For an installation with both adapters blank, `/` shows setup instructions. When weather is enabled, `/` shows weather. Otherwise it shows solar if enabled.
+To turn off solar polling, set `SOLAR_ADAPTER=` and recreate the services with the normal startup command. For an installation with both adapters blank, `/` shows setup instructions. When weather is enabled, `/` shows weather. Otherwise it shows solar if enabled.
 
 Disabled pages and disabled legacy weather uploads return HTTP 404. A valid `/dataajax/` request for a disabled dashboard returns HTTP 404 with `{"error":"Dashboard disabled"}`. Omit `dashboard` to use the same selection as `/`. If supplied, use `dashboard=weather` or `dashboard=solar`, and use `history=0` (live) or `history=1` (dated). Supply a `date=YYYY-MM-DD` in the site timezone or a signed 32-bit integer `timestamp` in epoch seconds. An omitted or zero timestamp uses the current time. Invalid, repeated or conflicting parameters return HTTP 400.
 
@@ -47,17 +47,17 @@ Use [weather history](http://127.0.0.1:18000/history/) for 17 June 2021 and [sol
 
 Use the [browser smoke check](development.md#browser-and-benchmark-smoke-checks) to repeat the mode matrix and the simulated outage and recovery through the same scheduler.
 
-The mode change adds no database migration. For rollback, restore the previous application revision and source environment and recreate the affected services using the same volumes.
+Changing which source is enabled uses the existing schema. For rollback, restore the previous application revision and source environment and recreate the affected services using the same volumes.
 
 ### Receive WS2910 uploads on a private LAN
 
 1. In the console's custom server settings, use the Ecowitt protocol with path `/ecowitt` and a 60-second interval. The [physical probe trial](device-discovery.md#physical-trial-results) verified form-encoded HTTP POSTs at that path and cadence. Before changing the console, save the previous destination and enabled state privately. Confirm the installed firmware's options and obtain the console's `PASSKEY` from a private local upload if needed. Keep the passkey, station identifiers and raw form data out of terminal output, proxy logs and published evidence.
-2. Set `WEATHER_ADAPTER=weather.adapters.EcowittWeatherAdapter`, a distinct `WEATHER_SOURCE_ID` such as `garden-ecowitt`, and `ECOWITT_PASSKEY` in the private `.env`. For weather-only operation, set `SOLAR_ADAPTER=` and `SOLAR_API=`, and start Compose without the solar profile. Run `docker compose up -d --build --wait`. The startup check rejects an enabled Ecowitt adapter without a valid passkey.
+2. Set `WEATHER_ADAPTER=weather.adapters.EcowittWeatherAdapter`, a distinct `WEATHER_SOURCE_ID` such as `garden-ecowitt`, and `ECOWITT_PASSKEY` in the private `.env`. For weather-only operation, set `SOLAR_ADAPTER=` and `SOLAR_API=`, and run `docker compose up -d --build --wait`. The startup check rejects an enabled Ecowitt adapter without a valid passkey.
 3. Keep the normal web binding on loopback. Give the console a separate LAN route, limited to its source address and to `POST /ecowitt`, using a local proxy or firewall and a path-restricting proxy. Point the console at that LAN listener. Keep `/ecowitt` and `/weatherstation/` off the browser listener and the public internet. See [shared host routing](shared-host.md). Apply the 4 KiB body limit at the proxy too and omit query strings and bodies from upload logs. HTTP carries the passkey in plaintext, so use a trusted local network.
 4. Expect plain-text `success` with HTTP 200 after the observation commits or an existing observation is confirmed. A database failure returns 503. The probe saw subsequent newer observations after a 503. Plan for a gap when delivery fails. Replay sanitised samples first, then verify the actual console, including credential delivery and destination restoration, in [#32](https://github.com/mattporritt/django-solarweather/issues/32) after [#14](https://github.com/mattporritt/django-solarweather/issues/14).
 5. To roll back, restore the console's prior destination and enabled state, confirm reporting there, and remove the dedicated upload route. Restore the previous adapter and source settings and recreate the application services with the same volumes. The receiver adds no migration. Keep its stored observations under their existing source alias.
 
-The [Compose CI job](../.github/workflows/ci.yml) runs the simulated trial. To reproduce it in a clean checkout, run `sh docker/initialise-env.sh` once, then `python3 tests/compose/ecowitt.py`. The script creates a unique loopback-only project, replays all six reviewed uploads, forces a PostgreSQL write failure, and checks live and dated readings after clearing the cache and recreating the web container. It removes only its own disposable volumes.
+The [Compose CI job](../.github/workflows/ci.yml) runs the simulated trial. To reproduce it in a clean checkout, run `python3 tests/compose/ecowitt.py`. The script creates a unique loopback-only project, replays all six reviewed uploads, forces a PostgreSQL write failure, and checks live and dated readings after clearing the cache and recreating the web container. It removes only its own disposable volumes.
 
 ## Services and limits
 
@@ -66,49 +66,63 @@ The [Compose CI job](../.github/workflows/ci.yml) runs the simulated trial. To r
 | `db` | PostgreSQL 17 on the Compose network only. A named volume holds the database. First-time initialisation creates the application role as database owner without cluster superuser privileges. |
 | `migrate` | Waits for PostgreSQL, runs Django migrations once, then exits with status 0. A failure prevents web and scheduler startup. Check `docker compose logs migrate`, correct the issue and repeat startup. |
 | `web` | Gunicorn serves Django on container port 8000. WhiteNoise serves the bundled styles, Chart.js, dashboard modules and fonts. |
-| `scheduler` | Optional Fronius polling process, independent of the web workers. |
+| `scheduler` | Runs partition maintenance in every mode and polls enabled pull adapters independently of web workers. |
 
 All application services run as UID 10001 from the same image with a read-only root filesystem. The writable cache volume is shared across workers. The database and cache volume names depend on the Compose project name. Keep that name stable if moving the checkout.
 
 Set `TIME_ZONE` to the site's IANA timezone before ingesting observations. Leave `WEB_BIND=127.0.0.1` for a host-local reverse proxy. For LAN access, set a specific LAN address and add the address or hostname to `DJANGO_ALLOWED_HOSTS` while keeping `127.0.0.1` for health checks. Use `WEB_PORT` to avoid service conflicts. Limit access to trusted devices. The existing station endpoint accepts writes and the dashboards have no built-in authentication.
 
-Web and database services each default to one CPU and 512 MiB, with two web workers. The migration process uses the web limits. The optional scheduler gets half a CPU and 256 MiB. Adjust `WEB_CONCURRENCY`, `*_CPUS` and `*_MEMORY` in `.env` after observing `docker stats` during peak load. Each service rotates three local log files of up to 10 MiB each. Watch database disk growth separately.
+Web and database services each default to one CPU and 512 MiB, with two web workers. The migration process uses the web limits. The scheduler gets half a CPU and 256 MiB. Adjust `WEB_CONCURRENCY`, `*_CPUS` and `*_MEMORY` in `.env` after observing `docker stats` during peak load. Each service rotates three local log files of up to 10 MiB each. Watch database disk growth separately.
 
-## Optional Fronius polling
+## Hand over scheduled collection
 
-Use the solar profile for a pull adapter. For the legacy Fronius API, set `SOLAR_API` to a reachable hostname, IPv4 address or bracketed IPv6 address, optionally followed by a port. Use the address alone, such as `[2001:db8::1]:8080`. Stop any earlier cron collector before starting this one.
+1. Save the old cron or timer definitions privately. Disable the old `queryinverter` and `createpartitions` schedules and wait for any in-flight job to finish. If the previous Compose revision used the solar profile, stop that scheduler with `docker compose --profile solar stop scheduler` before updating.
+2. Check the configured source aliases and `TIME_ZONE`. For Fronius, set `SOLAR_API` to the inverter hostname or address with an optional port. The normal Compose startup applies the operational-state migration and starts the scheduler. A push-only station continues using its upload endpoint.
+3. Check `/source-health/` for an advancing `last_observed_at`, a recent `last_success_at` and a clear `error`. Use `docker compose logs --tail 30 scheduler` for job failures. Verify the live dashboard and one historical date.
 
-```sh
-docker compose --profile solar up -d --build --wait
-docker compose --profile solar logs --tail 30 scheduler
-docker compose --profile solar stop scheduler
-```
+| Setting | Default and purpose |
+| --- | --- |
+| `POLL_SECONDS`, `POLL_TIMEOUT_SECONDS` | 20-second solar poll cadence and 20-second whole-job timeout |
+| `WEATHER_POLL_SECONDS`, `WEATHER_POLL_TIMEOUT_SECONDS` | 60-second cadence and 20-second timeout for a weather pull adapter. The bundled weather adapters use push delivery. |
+| `WEATHER_PUSH_SECONDS`, `WEATHER_PUSH_JITTER_SECONDS` | 60-second expected push cadence and 15-second late arrival tolerance. Match the cadence to the console configuration. |
+| `PARTITION_TIMEOUT_SECONDS` | 60-second limit for partition provisioning and its audit together |
 
-The scheduler runs one `queryinverter` command at a time and terminates a slow command after `POLL_SECONDS` (default 20). Run a single scheduler per installation. Re-enable it explicitly after stopping it or restarting the Docker daemon. Station uploads need no polling process. A disabled solar adapter causes the scheduler to exit before starting a poll. See the [device adapter guide](device-adapters.md) for source settings, replay and migration guidance.
+The scheduler and manual solar command share a PostgreSQL session lock per domain and source alias. Replicas must share the same database and source configuration. Use a direct database connection or session-mode pooling. The scheduler stores the next due time in PostgreSQL. Slow jobs stay non-overlapping, failures retry with jittered backoff, and missed polls are skipped. A failed poll retries after a random 75–100% of its exponentially increased delay, capped at five minutes for the default cadence. Shutdown interrupts current workers and allows their database sessions to release the locks.
+
+For one manual poll, run `docker compose exec -T web python manage.py queryinverter`. It reports a busy source if a scheduled poll holds the lock. To isolate diagnosis, stop the scheduler first and start it again after the manual poll.
+
+## Read source and maintenance health
+
+Use `curl -fsS http://127.0.0.1:8000/source-health/` on the private installation. The JSON shows the latest observation (Unix seconds), its age, the last successful collection or acknowledgement, duplicate and rejected readings, the last job duration, error codes, and partition maintenance state. `/healthz/` remains the PostgreSQL readiness probe. HTTP 200 from the source endpoint means the status was retrieved. Inspect its fields for stale sources or failed jobs. During a database outage, use the receiver HTTP status and scheduler logs. Recording a rejected write requires a working database.
+
+For the WS2910, compare observation age and server receipt age against cadence plus tolerance. A gap opens after 75 seconds at the defaults. `current_missed_intervals` estimates missed arrivals during an open gap. `missed_intervals` includes completed gaps since collection tracking began. `last_interval_seconds` measures server time between successive newly received observations that advance device time. Duplicates and older observations leave this interval unchanged. A newer accepted observation closes the gap and records recovery time. Compare device age and receipt age to diagnose an old device timestamp arriving over an otherwise active connection. Malformed or unauthenticated requests rejected before observation validation are excluded from per-source statistics. The live dashboard's five-minute stale marker remains a separate display threshold.
 
 ## Check partition coverage
 
-Run partition maintenance from the installation directory, using the same Compose project and site timezone as the web service. The commands work in weather-only mode. For a new or upgraded database, follow the [repair and rollback procedure](development.md#repair-legacy-and-default-rows), using `docker compose exec -T web` before the Django commands.
+The scheduler provisions current and next month and runs `createpartitions --check` at startup and on Mondays at 03:00 in `TIME_ZONE`. Starts within one minute of a recent maintenance attempt share that result. Failed maintenance retries within 15 minutes. Jobs run in weather-only mode as well. Older migration layouts can contain historical bounds that cause the audit to report `partition_check_failed` even after the upcoming months are provisioned.
 
-Schedule the two commands below daily in the host's job runner during a quiet period. Capture stdout and alert on nonzero exit status, including when the apply step fails. Use the installation directory as the job's working directory.
+Run this from the installation directory to see uncovered ranges, default row counts and repair details.
 
 ```sh
-docker compose exec -T web python manage.py createpartitions
 docker compose exec -T web python manage.py createpartitions --check
 ```
 
-The check logs uncovered timestamp ranges and default row counts, and fails for actionable gaps or default rows. Run `--repair` during a planned maintenance window after reviewing the audit and backup. See [#18](https://github.com/mattporritt/django-solarweather/issues/18) for integrated scheduling and source health.
+Use the [repair and rollback procedure](development.md#repair-legacy-and-default-rows) for legacy bounds or default rows. The scheduler applies ordinary upcoming partitions and leaves repair for the maintenance window.
+
+### Roll back collection
+
+Stop the scheduler and any in-flight job before restoring one known-good collector and the previous settings. Keep the same volumes. The additive `system.0002_collectionstate` migration stores only operational state and can stay in place with the previous revision. Reversing it removes counters and gap history. If reverting to host jobs, re-enable just the saved schedules and verify freshness, partition coverage and one active poller per source.
 
 ## Maintenance and recovery
 
-- Stop and remove containers while retaining data with `docker compose --profile solar down`. Avoid the `--volumes` flag on a real installation.
-- To restart, use the startup command above and include `--profile solar` if required. Migrations already applied will be skipped.
+- Stop and remove containers while retaining data with `docker compose down`. Avoid the `--volumes` flag on a real installation.
+- To restart, use the startup command above. Migrations already applied will be skipped.
 - Database role and password settings initialise a new volume once. Editing `.env` alone cannot rotate credentials on existing volumes. Keep the existing configuration during upgrades.
 - Before upgrading, record the running revision and set `BACKUP` to a new absolute archive path outside the source tree. Stop active writers and create a logical backup from the repository root.
 
 ```sh
 umask 077
-docker compose --profile solar stop scheduler web
+docker compose stop scheduler web
 docker compose exec -T db sh -c 'pg_dump -U postgres -Fc "$POSTGRES_DB"' > "${BACKUP:?Set BACKUP to a new archive path}"
 docker compose exec -T db pg_restore --list < "$BACKUP"
 ```

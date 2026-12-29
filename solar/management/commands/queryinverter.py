@@ -24,7 +24,8 @@
 
 from django.core.management.base import BaseCommand, CommandError
 
-from system.observations import AdapterUnavailable, InvalidObservation, collect
+from system.collection_jobs import job_for, run_job
+from system.observations import AdapterUnavailable, InvalidObservation
 
 
 class Command(BaseCommand):
@@ -32,7 +33,7 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         try:
-            _, created = collect('solar', 'pull')
+            (_, created), _ = run_job(job_for('solar'), manual=True)
         except (AdapterUnavailable, InvalidObservation) as exc:
             raise CommandError(str(exc)) from exc
 

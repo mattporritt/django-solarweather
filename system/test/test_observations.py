@@ -18,7 +18,7 @@ import requests_mock
 from solar.models import SolarData
 from solar.solardata import SolarData as SolarReporting
 from solar.test.test_data import test_grid_data, test_inverter_data
-from system.models import SolarPeriodRevision
+from system.models import CollectionState, SolarPeriodRevision
 from system.observations import Sample, collect, ingest, source_id
 from weather.models import WeatherData
 from weather.weatherdata import WeatherData as WeatherReporting
@@ -79,7 +79,7 @@ class ObservationEntryPointTests(TestCase):
         self.assertIsNone(live['pressure']['latest'])
         self.assertEqual(older_day['outdoor_temp']['latest'], 15.556)
 
-    def test_weather_rejects_nul_in_protocol_metadata_before_database_access(self):
+    def test_weather_rejects_nul_in_protocol_metadata_without_storing_an_observation(self):
         initial_count = WeatherData.objects.count()
         for second, field in enumerate(('softwaretype', 'action')):
             with self.subTest(field=field):
@@ -88,10 +88,10 @@ class ObservationEntryPointTests(TestCase):
                     'tempf': '68',
                     field: 'station\x00test',
                 }
-                with self.assertNumQueries(0):
-                    response = self.client.get(WEATHER_URL, payload)
+                response = self.client.get(WEATHER_URL, payload)
                 self.assertEqual(response.status_code, 400)
                 self.assertEqual(WeatherData.objects.count(), initial_count)
+        self.assertEqual(CollectionState.objects.get(domain='weather').rejected, 2)
 
     @override_settings(
         WEATHER_ADAPTER='system.test.test_observations.FakeWeather', WEATHER_SOURCE_ID='weather-fixture',
