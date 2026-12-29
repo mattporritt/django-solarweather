@@ -176,7 +176,7 @@ class SolarDataUnitTestCase(TestCase):
 
         # Test.
         accum_area = solar_data.get_accumulated_area(data_set, 'inverter_ac_power', 'time_stamp')
-        self.assertEqual(accum_area, 79.44027777777778)
+        self.assertAlmostEqual(accum_area, 288805 / 3600)
 
     def test_get_accumulated(self):
         """
@@ -200,14 +200,17 @@ class SolarDataUnitTestCase(TestCase):
 
         # Test year.
         accum_val = solar_data.get_accumulated(metric, 'year', time_obj)
-        self.assertEqual(accum_val, 4020.651527777777)
+        # Rectangles at the lower endpoint plus triangles for each change
+        # sum to 14,529,022.5 watt-seconds over the 207 September intervals.
+        expected = 14529022.5 / 3600
+        self.assertAlmostEqual(accum_val, expected)
 
         # Some September samples have October date fields. Each report uses
         # the actual timestamps, so October is empty and September includes them.
         for period in ('day', 'week', 'month'):
             self.assertIsNone(solar_data.get_accumulated(metric, period, time_obj))
-            self.assertEqual(solar_data.get_accumulated(metric, period, {**time_obj, 'month': 9}),
-                             4020.651527777777)
+            september = solar_data.get_accumulated(metric, period, {**time_obj, 'month': 9})
+            self.assertAlmostEqual(september, expected)
 
     def test_get_trend(self):
         """

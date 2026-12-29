@@ -54,9 +54,9 @@ def instrumentation():
     from solar.solardata import SolarData
     from system import views
 
-    integrate = timed(SolarData.get_accumulated_area, "integration_ms")
+    integrate = timed(SolarData.integrate, "integration_ms")
     serialise = timed(views.JsonResponse, "json_ms")
-    with patch.object(SolarData, "get_accumulated_area", staticmethod(integrate)), \
+    with patch.object(SolarData, "integrate", staticmethod(integrate)), \
             patch.object(views, "JsonResponse", serialise):
         yield
 
@@ -289,7 +289,7 @@ def arguments(argv):
 
 def main():
     args = arguments(sys.argv[1:])
-    with database(), instrumentation():
+    with database(args.solar), instrumentation():
         report = {
             "revision": subprocess.check_output(["git", "describe", "--always", "--dirty"], text=True).strip(),
             "command": shlex.join([sys.executable, "-m", "benchmarks.dashboard", *sys.argv[1:]]),

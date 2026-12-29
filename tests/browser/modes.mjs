@@ -39,6 +39,7 @@ const env = {
     DJANGO_DEBUG: 'false',
     DJANGO_ALLOWED_HOSTS: '127.0.0.1',
     TIME_ZONE: 'Australia/Melbourne',
+    POLL_SECONDS: '3600', // Historical test samples are one hour apart.
     POSTGRES_HOST: pgData,
     POSTGRES_PORT: '5432',
     POSTGRES_DB: 'postgres',
@@ -429,6 +430,16 @@ for domain, metric, unit, hour, value in ${JSON.stringify(samples)}:
     assert.equal(warm[1].inverter_ac_power.latest, 600);
     assert.equal(warm[2].outdoor_temp.latest, 20);
     assert.equal(warm[2].outdoor_temp.daily_max, 30);
+
+    await visit('partial solar totals', async (page, openPage, text) => {
+        await openPage('/solar/history/');
+        await page.locator('#history-cards').waitFor({state: 'visible'});
+        await page.locator('#history-date').fill('2024-02-16');
+        await text('#generated-week', /^0\.2$/);
+        assert.equal(await page.locator('#generated-day').textContent(), '0.200');
+        assert.equal(await page.locator('#used-day').textContent(), '—');
+        assert.equal(await page.locator('#energy-coverage').textContent(), 'Partial coverage (day, week, month)');
+    });
 
     await stop(web);
     await rm(env.CACHE_DIR, {recursive: true, force: true});

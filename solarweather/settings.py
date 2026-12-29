@@ -15,6 +15,7 @@ ALLOWED_HOSTS = [
 TIME_ZONE = os.getenv('TIME_ZONE', 'Australia/Melbourne')
 USE_TZ = True
 SOLAR_API = os.getenv('SOLAR_API', '')
+POLL_SECONDS = os.getenv('POLL_SECONDS', '20')
 WEATHER_ADAPTER = os.getenv('WEATHER_ADAPTER', 'weather.adapters.LegacyWeatherAdapter')
 WEATHER_SOURCE_ID = os.getenv('WEATHER_SOURCE_ID', 'legacy-weather')
 ECOWITT_PASSKEY = os.getenv('ECOWITT_PASSKEY', '')
@@ -144,6 +145,16 @@ if (BASE_DIR / 'solarweather/settings_local.py').is_file():
 
 if SOLAR_ADAPTER is None:
     SOLAR_ADAPTER = 'solar.adapters.FroniusAdapter' if SOLAR_API else ''
+
+if SOLAR_ADAPTER:
+    try:
+        POLL_SECONDS = int(POLL_SECONDS)
+    except (TypeError, ValueError) as exc:
+        raise ImproperlyConfigured('POLL_SECONDS must be a positive integer.') from exc
+    if POLL_SECONDS <= 0:
+        raise ImproperlyConfigured('POLL_SECONDS must be a positive integer.')
+else:
+    POLL_SECONDS = 20
 
 if not SECRET_KEY:
     raise ImproperlyConfigured('Set DJANGO_SECRET_KEY before running SolarWeather.')

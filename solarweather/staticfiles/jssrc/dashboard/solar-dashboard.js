@@ -24,7 +24,7 @@
 
 'use strict';
 
-import {reading, revealCards, updateCharts, updateObservationStatus} from './measurements.js';
+import {reading, revealCards, updateCharts, updateEnergyCoverage, updateObservationStatus} from './measurements.js';
 
 import {setup} from './controls.js';
 
@@ -156,6 +156,7 @@ const updateDashboard = (data) => {
     setReading('energy-balance-surplus', data.energy_balance.day);
     setReading('solar-generation-total', generated.day);
 
+    updateEnergyCoverage(data.energy_coverage);
     updateCharts(solarCharts, data);
     revealCards();
 };
