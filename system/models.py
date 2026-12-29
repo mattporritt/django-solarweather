@@ -24,4 +24,18 @@
 
 from django.db import models
 
-# Create your models here.
+class SolarPeriodRevision(models.Model):
+    """Revision of the committed inputs to one cached solar reporting period."""
+
+    id = models.BigAutoField(primary_key=True)
+    source_id = models.CharField(max_length=64)
+    period = models.CharField(max_length=5)
+    start = models.DateField()
+    revision = models.UUIDField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=('source_id', 'period', 'start'), name='solar_period_revision_unique',
+            ),
+        ]

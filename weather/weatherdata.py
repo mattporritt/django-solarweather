@@ -26,10 +26,9 @@ from django.db.models import Max, Min
 from system.freshness import observation_status
 from system.conversion import UnitConversion
 from system.history import date_range
-from system.observations import WEATHER_CHANNELS, period_cache_key, readings
+from system.observations import WEATHER_CHANNELS, readings, source_id
 from datetime import datetime, timedelta
 from django.utils.timezone import get_default_timezone
-from django.core.cache import cache
 import math
 
 import logging
@@ -53,228 +52,22 @@ class WeatherData:
     ]
 
     @staticmethod
-    def get_max(metric: str, period: str, time_obj: dict, usecache: bool = True):
-        """
-        Get the maximum value for a given time period.
-
-        :param metric: The metric to get the maximum for, e.g. uv_index
-        :param period: The period the maximum relates to. i.e. 'year', 'month', 'day'.
-        :param time_obj: The object that contains the time data.
-        :param usecache: Use max value from cache. False means get from database.
-        :return: The found maximum value.
-        """
-
-        max_year = time_obj['year']
-        max_month = time_obj['month']
-        max_day = time_obj['day']
-
-        tz = get_default_timezone()
-        max_value = {}
-        metric_max = '{0}__max'.format(metric)
-
-        # Get value from cache.
-        # If cache is empty or invalid get value from the database. Then store in cache.
-        if period == 'year':
-            cache_key = period_cache_key('weather', 'max', metric, str(max_year))
-            cache_val = cache.get(cache_key)
-            if (cache_val is None) or (usecache is False):
-                year_stamp = datetime(max_year,1,1,0,0,0, tzinfo=tz).timestamp()
-                max_value = readings('weather')\
-                    .filter(time_year=max_year, time_stamp__gte=year_stamp)\
-                    .aggregate(Max(metric))
-            else:
-                max_value = {metric_max: cache_val}
-        elif period == 'month':
-            cache_key = period_cache_key('weather', 'max', metric, str(max_year), str(max_month))
-            cache_val = cache.get(cache_key)
-            if (cache_val is None) or (usecache is False):
-                month_stamp = datetime(max_year, max_month, 1, 0, 0, 0, tzinfo=tz).timestamp()
-                max_value = readings('weather') \
-                    .filter(time_year=max_year, time_month=max_month, time_stamp__gte=month_stamp) \
-                    .aggregate(Max(metric))
-            else:
-                max_value = {metric_max: cache_val}
-        elif period == 'day':
-            cache_key = period_cache_key('weather', 'max', metric, str(max_year), str(max_month), str(max_day))
-            cache_val = cache.get(cache_key)
-            if (cache_val is None) or (usecache is False):
-                day_stamp = datetime(max_year, max_month, max_day, 0, 0, 0, tzinfo=tz).timestamp()
-                max_value = readings('weather') \
-                    .filter(time_year=max_year, time_month=max_month, time_day=max_day, time_stamp__gte=day_stamp) \
-                    .aggregate(Max(metric))
-            else:
-                max_value = {metric_max: cache_val}
-        return max_value
+    def get_max(metric: str, period: str, time_obj: dict):
+        return WeatherData._period_extremum(Max, metric, period, time_obj)
 
     @staticmethod
-    def set_max(metric: str, period: str, value, time_obj: dict):
-        """
-        Set the maximum value for a given time period.
-        The value is only "set" in the cache and not updated in the database.
-        max values are not stored explicitly in the database but are resolved
-        from all stored values.
-
-        :param metric: The metric to get the maximum for, e.g. uv_index
-        :param period: The period the maximum relates to. i.e. 'year', 'month', 'day'.
-        :param value: The new maximum value.
-        :param time_obj: The object that contains the time data.
-        :return:
-        """
-
-        max_year = time_obj['year']
-        max_month = time_obj['month']
-        max_day = time_obj['day']
-        max_set = False
-
-        # Abort early if metric is not in allowed list
-        if metric not in WeatherData.weather_metrics:
-            return
-
-        if period == 'year':
-            cache_key = period_cache_key('weather', 'max', metric, str(max_year))
-
-        elif period == 'month':
-            cache_key = period_cache_key('weather', 'max', metric, str(max_year), str(max_month))
-
-        elif period == 'day':
-            cache_key = period_cache_key('weather', 'max', metric, str(max_year), str(max_month), str(max_day))
-
-        cache_val = cache.get(cache_key)  # Raw check of cache.
-        if cache_val is None:
-            # Cache is empty, get value from database.
-            db_val = WeatherData.get_max(metric, period, time_obj, False)
-            max_metric = ''.join((metric, '__max'))
-            cache_val = db_val.get(max_metric)
-            cache.set(cache_key, cache_val, 3600)
-            max_set = True
-
-        if value is not None and (cache_val is None or cache_val < value):
-            cache.set(cache_key, value, 3600)
-            max_set = True
-
-        # Do recursive checks if needed.
-        if period == 'month' and max_set is True:
-            # If there is a new month max, there may also be a new year max.
-            # We use recursion (magic) to check.
-            WeatherData.set_max(metric, 'year', value, time_obj)
-
-        elif period == 'day' and max_set is True:
-            # If there is a new day max, there may be a new month max.
-            WeatherData.set_max(metric, 'month', value, time_obj)
-
-        return max_set
+    def get_min(metric: str, period: str, time_obj: dict):
+        return WeatherData._period_extremum(Min, metric, period, time_obj)
 
     @staticmethod
-    def get_min(metric: str, period: str, time_obj: dict, usecache: bool = True):
-        """
-        Get the minimum value for a given time period.
-
-        :param metric: The metric to get the minimum for, e.g. uv_index
-        :param period: The period the minimum relates to. i.e. 'year', 'month', 'day'.
-        :param time_obj: The object that contains the time data.
-        :param usecache: Use max value from cache. False means get from database.
-        :return: The found minimum value.
-        """
-
-        min_year = time_obj['year']
-        min_month = time_obj['month']
-        min_day = time_obj['day']
-
-        tz = get_default_timezone()
-        min_value = {}
-        metric_min = '{0}__min'.format(metric)
-
-        # Get value from cache.
-        # If cache is empty or invalid get value from the database. Then store in cache.
-        if period == 'year':
-            cache_key = period_cache_key('weather', 'min', metric, str(min_year))
-            cache_val = cache.get(cache_key)
-            if (cache_val is None) or (usecache is False):
-                year_stamp = datetime(min_year, 1, 1, 0, 0, 0, tzinfo=tz).timestamp()
-                min_value = readings('weather')\
-                    .filter(time_year=min_year, time_stamp__gte=year_stamp)\
-                    .aggregate(Min(metric))
-            else:
-                min_value = {metric_min: cache_val}
-        elif period == 'month':
-            cache_key = period_cache_key('weather', 'min', metric, str(min_year), str(min_month))
-            cache_val = cache.get(cache_key)
-            if (cache_val is None) or (usecache is False):
-                month_stamp = datetime(min_year, min_month, 1, 0, 0, 0, tzinfo=tz).timestamp()
-                min_value = readings('weather') \
-                    .filter(time_year=min_year, time_month=min_month, time_stamp__gte=month_stamp) \
-                    .aggregate(Min(metric))
-            else:
-                min_value = {metric_min: cache_val}
-        elif period == 'day':
-            cache_key = period_cache_key('weather', 'min', metric, str(min_year), str(min_month), str(min_day))
-            cache_val = cache.get(cache_key)
-            if (cache_val is None) or (usecache is False):
-                day_stamp = datetime(min_year, min_month, min_day, 0, 0, 0, tzinfo=tz).timestamp()
-                min_value = readings('weather') \
-                    .filter(time_year=min_year, time_month=min_month, time_day=min_day, time_stamp__gte=day_stamp) \
-                    .aggregate(Min(metric))
-            else:
-                min_value = {metric_min: cache_val}
-        return min_value
-
-    @staticmethod
-    def set_min(metric: str, period: str, value, time_obj: dict) -> bool:
-        """
-        Set the minimum value for a given time period.
-        The value is only "set" in the cache and not updated in the database.
-        min values are not stored explicitly in the database but are resolved
-        from all stored values.
-
-        :param metric: The metric to get the minimum for, e.g. uv_index
-        :param period: The period the minimum relates to. i.e. 'year', 'month', 'day'.
-        :param value: The new minimum value.
-        :param time_obj: The object that contains the time data.
-        :return:
-        """
-
-        min_year = time_obj['year']
-        min_month = time_obj['month']
-        min_day = time_obj['day']
-        min_set = False
-
-        # Abort early if metric is not in allowed list
-        if metric not in WeatherData.weather_metrics:
-            return
-
-        if period == 'year':
-            cache_key = period_cache_key('weather', 'min', metric, str(min_year))
-
-        elif period == 'month':
-            cache_key = period_cache_key('weather', 'min', metric, str(min_year), str(min_month))
-
-        elif period == 'day':
-            cache_key = period_cache_key('weather', 'min', metric, str(min_year), str(min_month), str(min_day))
-
-        cache_val = cache.get(cache_key)  # Raw check of cache.
-        if cache_val is None:
-            # Cache is empty, get value from database.
-            db_val = WeatherData.get_min(metric, period, time_obj, False)
-            min_metric = ''.join((metric, '__min'))
-            cache_val = db_val.get(min_metric)
-            cache.set(cache_key, cache_val, 3600)
-            min_set = True
-
-        if value is not None and (cache_val is None or cache_val > value):
-            cache.set(cache_key, value, 3600)
-            min_set = True
-
-        # Do recursive checks if needed.
-        if period == 'month' and min_set is True:
-            # If there is a new month min, there may also be a new year min.
-            # We use recursion (magic) to check.
-            WeatherData.set_min(metric, 'year', value, time_obj)
-
-        elif period == 'day' and min_set is True:
-            # If there is a new day min, there may be a new month min.
-            WeatherData.set_min(metric, 'month', value, time_obj)
-
-        return min_set
+    def _period_extremum(aggregate, metric, period, time_obj):
+        fields = {'year': ('year',), 'month': ('year', 'month'), 'day': ('year', 'month', 'day')}.get(period)
+        if fields is None:
+            return {}
+        parts = {field: time_obj[field] for field in fields}
+        start = datetime(**{'month': 1, 'day': 1, **parts}, tzinfo=get_default_timezone())
+        filters = {f'time_{field}': value for field, value in parts.items()}
+        return readings('weather').filter(time_stamp__gte=start.timestamp(), **filters).aggregate(aggregate(metric))
 
     @staticmethod
     def get_latest(metric: str) -> dict:
@@ -378,7 +171,7 @@ class WeatherData:
         }
         result_data = {}
 
-        result_data['observation'] = observation_status(latest.get('time_stamp'))
+        result_data['observation'] = observation_status(latest.get('time_stamp'), source_id('weather'))
 
         for metric in WeatherData.weather_metrics:
             result_data[metric] = {}

@@ -147,9 +147,11 @@ class InstallationModeTests(TestCase):
             self.assertContains(self.client.get('/'), 'href="/solar/history/"')
             solar = self.client.get('/dataajax/', {'dashboard': 'solar'}).json()
             weather = self.client.get('/dataajax/').json()
-            self.assertEqual(solar['observation'], {'timestamp': int(OBSERVED.timestamp()), 'stale': True})
+            self.assertEqual(solar['observation'], {'timestamp': int(OBSERVED.timestamp()),
+                                                    'source_id': 'legacy-fronius', 'stale': True})
             self.assertEqual(solar['inverter_ac_power']['latest'], 0)
-            self.assertEqual(weather['observation'], {'timestamp': int(later.timestamp()), 'stale': False})
+            self.assertEqual(weather['observation'], {'timestamp': int(later.timestamp()),
+                                                      'source_id': 'legacy-weather', 'stale': False})
             self.assertEqual(weather['outdoor_temp']['latest'], 10)
             device.assert_not_called()
 

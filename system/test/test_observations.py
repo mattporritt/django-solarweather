@@ -18,7 +18,8 @@ import requests_mock
 from solar.models import SolarData
 from solar.solardata import SolarData as SolarReporting
 from solar.test.test_data import test_grid_data, test_inverter_data
-from system.observations import Sample, collect, ingest, period_cache_key, source_id
+from system.models import SolarPeriodRevision
+from system.observations import Sample, collect, ingest, source_id
 from weather.models import WeatherData
 from weather.weatherdata import WeatherData as WeatherReporting
 
@@ -170,21 +171,61 @@ class ObservationTransactionTests(TransactionTestCase):
         cache.clear()
         self.addCleanup(cache.clear)
 
-    def test_rollback_and_after_commit_invalidation(self):
-        key = period_cache_key('weather', 'max', 'outdoor_temp', 2022, 1, 1)
-        cache.set(key, 7)
-        self.addCleanup(cache.delete, key)
-        payload = {'dateutc': '2022-01-01 00:00:00', 'tempf': '68'}
-        with transaction.atomic():
-            collect('weather', 'push', payload)
-            self.assertEqual(cache.get(key), 7)
-            transaction.set_rollback(True)
+    def test_rollback_and_after_commit_visibility(self):
+        first = datetime(2024, 2, 16, 10, tzinfo=get_default_timezone())
+        time_obj = SolarReporting.get_date_obj(first.timestamp())
+        self.store_solar(first, 100)
+        self.store_solar(first + timedelta(hours=1), 100)
+        self.assertEqual(SolarReporting.get_period_energy('day', time_obj)['inverter_ac_power'], 100)
+        version = SolarPeriodRevision.objects.get(period='day').revision
+        payload = {'dateutc': '2024-02-15 23:00:00', 'tempf': '68'}
+        self.client.get(WEATHER_URL, payload)
 
-        self.assertEqual(cache.get(key), 7)
-        self.assertFalse(WeatherData.objects.exists())
-        collect('weather', 'push', payload)
-        self.assertIsNone(cache.get(key))
-        self.assertEqual(WeatherReporting.get_latest('outdoor_temp'), {'outdoor_temp_latest': 20})
+        def committed_values():
+            try:
+                return (
+                    SolarPeriodRevision.objects.get(period='day').revision,
+                    SolarReporting.get_period_energy('day', time_obj)['inverter_ac_power'],
+                    WeatherReporting.get_latest('outdoor_temp')['outdoor_temp_latest'],
+                )
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with transaction.atomic():
+                self.store_solar(first + timedelta(hours=2), 100)
+                collect('weather', 'push', {'dateutc': '2024-02-16 00:00:00', 'tempf': '86'})
+                self.assertEqual(pool.submit(committed_values).result(timeout=10), (version, 100, 20))
+                transaction.set_rollback(True)
+            self.assertEqual(pool.submit(committed_values).result(timeout=10), (version, 100, 20))
+            self.assertEqual(SolarData.objects.count(), 2)
+            self.assertEqual(WeatherData.objects.count(), 1)
+
+            with transaction.atomic():
+                self.store_solar(first + timedelta(hours=2), 100)
+                collect('weather', 'push', {'dateutc': '2024-02-16 00:00:00', 'tempf': '86'})
+            new_version, total, temperature = pool.submit(committed_values).result(timeout=10)
+            self.assertNotEqual(new_version, version)
+            self.assertEqual((total, temperature), (200, 30))
+
+    def test_cache_outage_during_commit_and_history(self):
+        first = datetime(2024, 2, 16, 10, tzinfo=get_default_timezone())
+        self.store_solar(first, 100)
+        self.store_solar(first + timedelta(hours=1), 100)
+        request = {'dashboard': 'solar', 'history': '1', 'date': first.date().isoformat()}
+        self.assertEqual(self.client.get('/dataajax/', request).json()['inverter_ac_power']['day'], 100)
+
+        with patch.object(cache, 'get', side_effect=OSError('Cache offline')), \
+                patch.object(cache, 'set', side_effect=OSError('Cache offline')):
+            self.store_solar(first + timedelta(hours=2), 100)
+            with self.assertLogs('django', level='WARNING'):
+                solar = self.client.get('/dataajax/', request).json()
+            weather = self.client.get(WEATHER_URL, {'dateutc': '2024-02-16 00:00:00', 'tempf': '68'})
+            self.assertEqual(weather.status_code, 200)
+            weather = self.client.get('/dataajax/', {**request, 'dashboard': 'weather'}).json()
+        self.assertEqual(weather['outdoor_temp']['latest'], 20)
+        self.assertEqual(solar['inverter_ac_power']['day'], 200)
+        self.assertEqual(self.client.get('/dataajax/', request).json(), solar)
 
     def test_concurrent_replays_create_one_row(self):
         barrier = Barrier(2)
@@ -203,6 +244,33 @@ class ObservationTransactionTests(TransactionTestCase):
         self.assertEqual(results[0][0], results[1][0])
         self.assertEqual(sorted(created for _, created in results), [False, True])
         self.assertEqual(WeatherData.objects.count(), 1)
+
+    def test_concurrent_solar_writes_revise_shared_periods(self):
+        first = datetime(2024, 2, 16, 10, tzinfo=get_default_timezone())
+        time_obj = SolarReporting.get_date_obj(first.timestamp())
+        self.assertIsNone(SolarReporting.get_period_energy('day', time_obj)['inverter_ac_power'])
+        barrier = Barrier(2)
+
+        def store(hour):
+            try:
+                barrier.wait(timeout=5)
+                self.store_solar(first + timedelta(hours=hour), 100)
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            writes = [pool.submit(store, hour) for hour in (1, 0)]
+            for write in writes:
+                write.result(timeout=10)
+
+        self.assertEqual(SolarData.objects.count(), 2)
+        self.assertEqual(SolarPeriodRevision.objects.count(), 4)
+        self.assertEqual(SolarReporting.get_period_energy('day', time_obj)['inverter_ac_power'], 100)
+        with override_settings(SOLAR_SOURCE_ID='another-inverter'):
+            self.store_solar(first, 200)
+            self.store_solar(first + timedelta(hours=1), 200)
+            self.assertEqual(SolarReporting.get_period_energy('day', time_obj)['inverter_ac_power'], 200)
+        self.assertEqual(SolarReporting.get_period_energy('day', time_obj)['inverter_ac_power'], 100)
 
     def test_energy_does_not_bridge_a_missing_reading(self):
         rows = [{'time': index * 60, 'power': power} for index, power in enumerate((10, None, 10))]
@@ -253,6 +321,22 @@ class ObservationTransactionTests(TransactionTestCase):
         self.assertEqual(week_total(new_year), 2500)
         self.assertEqual(week_total(sunday), 2500)
         self.assertIsNone(week_total(sunday + timedelta(days=7)))
+
+    @override_settings(TIME_ZONE='Australia/Melbourne')
+    def test_late_weekly_reading_from_collector_in_a_different_timezone(self):
+        first = datetime(2024, 12, 28, 14, 5, tzinfo=timezone.utc)
+        time_obj = {'year': 2024, 'month': 12, 'day': 29}
+        self.store_solar(first, 100)
+        self.store_solar(first + timedelta(hours=1), 100)
+        self.assertEqual(SolarReporting.get_accumulated('inverter_ac_power', 'week', time_obj), 100)
+
+        with override_settings(TIME_ZONE='UTC'):
+            self.store_solar(first - timedelta(hours=1), 100)
+
+        self.assertEqual(SolarReporting.get_accumulated(
+            'inverter_ac_power', 'week', time_obj, usecache=False,
+        ), 200)
+        self.assertEqual(SolarReporting.get_accumulated('inverter_ac_power', 'week', time_obj), 200)
 
     def test_commit_during_energy_cache_fill_leaves_next_reader_fresh(self):
         first = datetime(2024, 2, 16, 10, tzinfo=get_default_timezone())

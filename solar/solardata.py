@@ -24,13 +24,14 @@
 
 from datetime import date, datetime, time, timedelta
 from itertools import pairwise
-from uuid import uuid4
 from django.utils.timezone import get_default_timezone
+from django.db import transaction
 from django.db.models import Max
 from system.freshness import observation_status
 from system.conversion import UnitConversion
 from system.history import date_range
-from system.observations import adapter_path, period_cache_key, readings, solar_period_start, solar_totals_version_key
+from system.models import SolarPeriodRevision
+from system.observations import adapter_path, readings, solar_period_start, source_id
 from django.core.cache import cache
 
 import logging
@@ -137,13 +138,21 @@ class SolarData:
         start = solar_period_start(date(year, month, day), period)
         metrics = metrics or SolarData.accumulated_metrics
 
-        # Capture the version before querying. A commit deletes the version;
-        # an in-flight reader can only publish results under its old version.
-        version_key = solar_totals_version_key(period, start)
-        version = cache.get_or_set(version_key, lambda: uuid4().hex, 3600)
-        key = f"{version_key}_{version}_{'_'.join(metrics)}"
-        if usecache and (cached := cache.get(key)) is not None:
-            return cached
+        key = None
+        if usecache and not transaction.get_connection().in_atomic_block:
+            # Read the committed revision before reading its inputs. A reader
+            # racing a commit can only cache results under its old revision.
+            alias = source_id('solar')
+            revision = SolarPeriodRevision.objects.filter(
+                source_id=alias, period=period, start=start,
+            ).values_list('revision', flat=True).first()
+            tz = get_default_timezone()
+            key = ':'.join(map(str, ('solar-energy-v3', alias, tz, period, start, revision, *metrics)))
+            try:
+                if (cached := cache.get(key)) is not None:
+                    return cached
+            except Exception:
+                logger.warning('Unable to read solar energy cache.', exc_info=True)
 
         rows = readings('solar').values('time_stamp', *metrics).order_by('time_stamp', 'id')
         if period == 'week':
@@ -162,7 +171,11 @@ class SolarData:
         totals = {metric: SolarData.get_accumulated_area(rows, metric, 'time_stamp') for metric in metrics}
         if period == 'day' and metrics == SolarData.accumulated_metrics:
             totals['surplus'] = SolarData.get_daily_surplus(rows, totals)
-        cache.set(key, totals, {'day': 600, 'week': 1800}.get(period, 3600))
+        if key is not None:
+            try:
+                cache.set(key, totals, {'day': 600, 'week': 1800}.get(period, 3600))
+            except Exception:
+                logger.warning('Unable to write solar energy cache.', exc_info=True)
         return totals
 
     @staticmethod
@@ -242,7 +255,7 @@ class SolarData:
         energy = {period: SolarData.get_period_energy(period, date_object) for period in ('day', 'week', 'month')}
         result_data = {'energy_balance': {'day': energy['day']['surplus']}}
 
-        result_data['observation'] = observation_status(latest.get('time_stamp'))
+        result_data['observation'] = observation_status(latest.get('time_stamp'), source_id('solar'))
 
         for metric in SolarData.solar_metrics:
             result_data[metric] = {}
@@ -267,11 +280,13 @@ class SolarData:
 
         # Get some solar related data from the weather station.
         light = {}
+        weather_source = None
         if adapter_path('weather'):
+            weather_source = source_id('weather')
             light = readings('weather').order_by('-time_stamp', '-id').values(
                 'time_stamp', 'solar_radiation', 'uv_index',
             ).first() or {}
-        result_data['weather_observation'] = observation_status(light.get('time_stamp'))
+        result_data['weather_observation'] = observation_status(light.get('time_stamp'), weather_source)
         for metric in ('solar_radiation', 'uv_index'):
             result_data[metric] = {'latest': light.get(metric)}
 
@@ -282,54 +297,12 @@ class SolarData:
         return date_range(readings('solar'))
 
     @staticmethod
-    def get_max(metric: str, period: str, time_obj: dict, usecache: bool = True):
-        """
-        Get the maximum value for a given time period.
-
-        :param metric: The metric to get the maximum for, e.g. uv_index
-        :param period: The period the maximum relates to. i.e. 'year', 'month', 'day'.
-        :param time_obj: The object that contains the time data.
-        :param usecache: Use max value from cache. False means get from database.
-        :return: The found maximum value.
-        """
-
-        max_year = time_obj['year']
-        max_month = time_obj['month']
-        max_day = time_obj['day']
-
-        max_value = {}
-        metric_max = '{0}__max'.format(metric)
-
-        # Get value from cache.
-        # If cache is empty or invalid get value from the database. Then store in cache.
-        if period == 'year':
-            cache_key = period_cache_key('solar', 'max', metric, str(max_year))
-            cache_val = cache.get(cache_key)
-            if (cache_val is None) or (usecache is False):
-                max_value = readings('solar') \
-                    .filter(time_year=max_year) \
-                    .aggregate(Max(metric))
-            else:
-                max_value = {metric_max: cache_val}
-        elif period == 'month':
-            cache_key = period_cache_key('solar', 'max', metric, str(max_year), str(max_month))
-            cache_val = cache.get(cache_key)
-            if (cache_val is None) or (usecache is False):
-                max_value = readings('solar') \
-                    .filter(time_year=max_year, time_month=max_month) \
-                    .aggregate(Max(metric))
-            else:
-                max_value = {metric_max: cache_val}
-        elif period == 'day':
-            cache_key = period_cache_key('solar', 'max', metric, str(max_year), str(max_month), str(max_day))
-            cache_val = cache.get(cache_key)
-            if (cache_val is None) or (usecache is False):
-                max_value = readings('solar') \
-                    .filter(time_year=max_year, time_month=max_month, time_day=max_day) \
-                    .aggregate(Max(metric))
-            else:
-                max_value = {metric_max: cache_val}
-        return max_value
+    def get_max(metric: str, period: str, time_obj: dict):
+        fields = {'year': ('year',), 'month': ('year', 'month'), 'day': ('year', 'month', 'day')}.get(period)
+        if fields is None:
+            return {}
+        filters = {f'time_{field}': time_obj[field] for field in fields}
+        return readings('solar').filter(**filters).aggregate(Max(metric))
 
     @staticmethod
     def get_history(timestamp: int) -> dict:
@@ -346,10 +319,13 @@ class SolarData:
         energy = {period: SolarData.get_period_energy(period, date_object) for period in ('day', 'week', 'month')}
         result_data = {'energy_balance': {'day': energy['day']['surplus']}}
 
+        peaks = readings('solar').filter(
+            time_year=date_object['year'], time_month=date_object['month'], time_day=date_object['day'],
+        ).aggregate(*(Max(metric) for metric in SolarData.solar_metrics))
+
         for metric in SolarData.solar_metrics:
             result_data[metric] = {}
-            result_data[metric]['daily_max'] = SolarData.get_max(metric, 'day', date_object).get(
-                '{0}__max'.format(metric))
+            result_data[metric]['daily_max'] = peaks[f'{metric}__max']
 
             if metric in SolarData.accumulated_metrics:
                 result_data[metric].update({period: totals[metric] for period, totals in energy.items()})

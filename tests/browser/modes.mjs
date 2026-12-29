@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {execFile, spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {access, mkdir, mkdtemp, open, readFile, rm} from 'node:fs/promises';
+import {access, mkdir, mkdtemp, open, readdir, readFile, rm} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {join, relative, resolve} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -236,7 +236,7 @@ for payload in (
     const port = inverter.address().port;
     const solar = {SOLAR_ADAPTER: solarAdapter, SOLAR_API: `127.0.0.1:${port}`};
     scheduler = await launch('scheduler', ['docker/poll-inverter.py'], {
-        ...solar, WEATHER_ADAPTER: '', POLL_SECONDS: '3',
+        ...solar, WEATHER_ADAPTER: '', POLL_SECONDS: '3', CACHE_DIR: join(work, 'collector-cache'),
     });
     await startWeb('solar', {...solar, WEATHER_ADAPTER: ''});
     await waitForPower(0);
@@ -277,6 +277,83 @@ for payload in (
         await text('#current-usage-from-solar', /^0\.250$/);
         assert.match(await page.locator('#observation-status').textContent(), /^Last reading:/);
     });
+
+    await stop(scheduler);
+    async function data(dashboard, dated = false) {
+        const query = new URLSearchParams({dashboard});
+        if (dated) {
+            query.set('history', '1');
+            query.set('date', '2024-02-16');
+        }
+        const response = await fetch(base + '/dataajax/?' + query);
+        assert.equal(response.status, 200);
+        return response.json();
+    }
+    async function collectHistorical(samples) {
+        await run(python, ['manage.py', 'shell', '-c', `
+from datetime import datetime
+from django.utils.timezone import now
+from system.observations import Sample, ingest, source_id
+for domain, metric, unit, hour, value in ${JSON.stringify(samples)}:
+    observed = datetime.fromisoformat(f'2024-02-16T0{hour}:00:00+11:00')
+    ingest(domain, source_id(domain), {metric: unit}, Sample(observed, {metric: value}), now())
+`], {env: {...env, CACHE_DIR: join(work, 'collector-cache')}});
+    }
+
+    await collectHistorical([
+        ['weather', 'outdoor_temp', '°C', 2, 20],
+        ['solar', 'inverter_ac_power', 'W', 2, 100],
+        ['solar', 'inverter_ac_power', 'W', 3, 100],
+    ]);
+    assert.equal((await data('solar', true)).inverter_ac_power.day, 100);
+    assert.equal((await data('weather', true)).outdoor_temp.daily_max, 20);
+    await collectHistorical([
+        ['weather', 'outdoor_temp', '°C', 1, 30],
+        ['weather', 'outdoor_temp', '°C', 2, 40],
+        ['solar', 'inverter_ac_power', 'W', 1, 100],
+        ['solar', 'inverter_ac_power', 'W', 3, 200],
+    ]);
+
+    const snapshot = () => Promise.all([
+        data('weather'), data('solar'), data('weather', true), data('solar', true),
+    ]);
+    const warm = await snapshot();
+    assert.equal(warm[3].inverter_ac_power.day, 200);
+    assert.equal(warm[0].observation.source_id, 'legacy-weather');
+    assert.equal(warm[1].observation.source_id, 'browser-inverter');
+    assert.equal(warm[0].outdoor_temp.latest, 0);
+    assert.equal(warm[1].inverter_ac_power.latest, 250);
+    assert.equal(warm[2].outdoor_temp.latest, 20);
+    assert.equal(warm[2].outdoor_temp.daily_max, 30);
+
+    await stop(web);
+    await rm(env.CACHE_DIR, {recursive: true, force: true});
+    await startWeb('combined-restarted', solar);
+    assert.deepEqual(await snapshot(), warm);
+    await run(python, ['manage.py', 'shell', '-c', `
+from unittest.mock import patch
+
+from django.core.management import call_command
+from django.utils.timezone import localtime
+
+from solar.solardata import SolarData
+
+today = localtime()
+period_date = {'year': today.year, 'month': today.month, 'day': today.day}
+with patch('system.management.commands.rebuildcache.localtime', return_value=today):
+    call_command('rebuildcache')
+with patch.object(SolarData, 'get_accumulated_area', side_effect=AssertionError('Solar cache miss')):
+    for period in ('day', 'week', 'month', 'year'):
+        SolarData.get_period_energy(period, period_date)
+`], {env: {...env, ...solar}});
+    assert.deepEqual(await snapshot(), warm);
+
+    await startWeb('weather-restarted');
+    await manage('rebuildcache');
+    assert.deepEqual(await readdir(env.CACHE_DIR), []);
+    assert.deepEqual(await data('weather', true), warm[2]);
+    assert.equal((await fetch(base + '/dataajax/?dashboard=solar')).status, 404);
+    console.log('Durable reports passed across separate collector caches, restart, and rebuild.');
 } finally {
     await Promise.allSettled([browser?.close(), stop(web), stop(scheduler), inverter && closeServer(inverter)]);
     if (clusterStarted) {
