@@ -19,7 +19,7 @@ Use the [temporary receiver](../tools/ecowitt_probe.py) on the host, independent
 
 3. In the Ecowitt app, open the console's **Others → DIY Upload Servers → Customized** settings, or use **Weather Services** in its web interface. Select the Ecowitt format. Enter the receiving host address, port `8765` and path `/ecowitt`. If the app inserts the first slash, enter `ecowitt`. Try 60 seconds. See the [custom upload instructions](https://www.home-assistant.io/integrations/ecowitt/#configuration) for variations between interfaces.
 4. In the first run, the receiver responds to valid uploads with HTTP 200 and the text `success`. Compare the three samples with simultaneous console readings. Use `interval_seconds` for measured arrival cadence and compare the reported `dateutc` with the console time converted to UTC. Record the units, including Fahrenheit, inHg, mph, inches and W/m² where the values and field names support them. Record which indoor channels, absolute and relative pressure, rain rate and totals, UV and solar radiation are present. Preserve absent keys and measured zeroes in the examples. Keep rain rate and running totals separate.
-5. After establishing normal delivery, repeat the receiver command with `--reject-first` while the console still points at the trial destination. It returns HTTP 503 with the text `retry trial` once for the first valid upload, then HTTP 200 for the next two. Use `response_status`, `interval_seconds` and `dateutc` to record whether the rejected observation reappears and how long it takes. A newer observation establishes that reporting resumed. If the rejected timestamp is missing or no repeat is seen, record that limit and the length of the observation window.
+5. After establishing normal delivery, repeat the receiver command with `--reject-first` while the console still points at the trial destination. It returns HTTP 503 with the text `retry trial` once for the first valid upload, then HTTP 200 for the next two. Compare the `dateutc` on the 503 row with those on later rows to see whether the rejected observation reappears. Each `interval_seconds` measures the time since the preceding valid upload. To estimate the replay delay, add those intervals from the row after the 503 through the matching replay row, inclusive. For example, if a newer observation arrives after 0.12 seconds and the replay follows 0.30 seconds later, the delay from rejection is about 0.42 seconds. A newer observation establishes that reporting resumed. If the rejected timestamp is missing or no repeat is seen, record that limit and the length of the observation window.
 6. Each run ends after three valid uploads or a five-minute wait. Stop the receiver and restore the previous custom destination and enable state immediately after the trial, including after a timeout. Verify normal reporting resumes. If no uploads arrive, check firmware, protocol, local routing, path and receiver addresses before evaluating a fallback.
 
 Keep any local trial output in `_smoke_test/issue-5/`. Review it before sharing. For #5, report the installed firmware, protocol and interval choices, measured cadence, successful request method/path/content type, receiver response, retry result and restoration outcome. Attach reviewed normal and partial field examples with timestamps, field names, units and zeroes intact. Use an observed partial sample if one occurs. Record it as pending if every observed upload is complete. Keep addresses, passkeys, IDs and raw requests private.
@@ -29,6 +29,17 @@ For a local check with synthetic data, run `python3 -m unittest discover -s tool
 ```sh
 for value in 68 69 70; do
   curl -fsS --data "tempf=$value&humidity=45&uv=0" http://127.0.0.1:8765/ecowitt
+done
+```
+
+To check replay timing, start a new receiver with `--reject-first` and send these synthetic uploads in order. The response codes are 503, 200 and 200. The final row repeats the rejected timestamp. Add the second and third rows' `interval_seconds` to estimate the delay.
+
+```sh
+for observation in '00:10:00' '00:11:00' '00:10:00'; do
+  curl -sS -o /dev/null -w '%{http_code}\n' \
+    --data-urlencode "dateutc=2026-12-28 $observation" --data 'tempf=68.0' \
+    http://127.0.0.1:8765/ecowitt
+  sleep 1
 done
 ```
 

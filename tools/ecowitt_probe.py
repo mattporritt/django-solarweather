@@ -3,6 +3,7 @@
 import argparse
 import json
 import re
+import sys
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler
 from ipaddress import IPv4Address
@@ -120,6 +121,8 @@ def main():
     if IPv4Address(args.bind).is_loopback != IPv4Address(args.station).is_loopback:
         parser.error("For a LAN test supply both --bind and --station")
     with Probe((args.bind, args.port), args.station, reject_first=args.reject_first) as server:
+        if args.port == 0:
+            print(f"Listening on port {server.server_address[1]}", file=sys.stderr, flush=True)
         server.timeout = 1
         deadline = monotonic() + 300
         while server.count < 3 and monotonic() < deadline:
