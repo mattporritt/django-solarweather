@@ -85,11 +85,13 @@ class ChartSeriesTest(TestCase):
                 n + n % 13 for n in range(0, stop - start - 13, 81)
                 if not 40 <= n // width <= 44
             ]
-            samples = [
-                (start + offset, 1000 if index == 10 else -1000 if index == 11 else
-                 None if index % 23 == 0 else index % 9, None if index % 17 == 0 else 0)
-                for index, offset in enumerate(offsets)
-            ] + [(stop - 1, 1800, 0)]
+            spikes = {10: 1000, 11: -1000}
+            samples = []
+            for index, offset in enumerate(offsets):
+                value = None if index % 23 == 0 else index % 9
+                second = None if index % 17 == 0 else 0
+                samples.append((start + offset, spikes.get(index, value), second))
+            samples.append((stop - 1, 1800, 0))
             for domain, model, metric, second_metric in DOMAIN_MODELS:
                 with self.subTest(domain=domain, hours=hours):
                     self.insert(domain, model, metric, second_metric, samples)

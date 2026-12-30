@@ -88,3 +88,14 @@ python -m benchmarks.dashboard --days 1 31 365 --clients 1 4 --repeats 5 --check
 ```
 
 The [chart series guide](development.md#dashboard-chart-series) defines the point budget and which samples are displayed. The Django regression suite compares both domains and views against a Python reference across sparse and dense series, both Melbourne DST transitions, a narrow spike and dip, a gap, zero and null readings, and the final partial bucket.
+
+The 30 December 2026 replay compared base `8b04020` with chart query `84dcdd1` on Apple Silicon, PostgreSQL 15.19 and Python 3.14. Both used 20-second solar and 60-second weather cadences. At day 31 both databases contained 133,920 solar and 44,640 weather observations. The table shows four-client day-31 p95 from 20 samples per endpoint and cache state.
+
+| Endpoint | Warm chart SQL rows, base → chart | Warm JSON bytes, base → chart | Warm ms, base → chart | Cold ms, base → chart |
+| --- | ---: | ---: | ---: | ---: |
+| Weather live | 2,820 → 252 | 7,853 → 10,949 | 65.2 → 89.4 | 89.4 → 125.4 |
+| Weather history | 2,840 → 256 | 5,608 → 8,775 | 11.3 → 21.5 | 11.7 → 22.5 |
+| Solar live | 8,580 → 256 | 5,261 → 7,524 | 56.8 → 68.5 | 514.3 → 579.2 |
+| Solar history | 8,640 → 256 | 5,026 → 7,290 | 20.6 → 24.9 | 501.4 → 564.3 |
+
+Day-31 process peak RSS went from 290.4 to 288.6 MiB. Fewer chart rows reached Python, while keeping the extrema increased the point count and JSON size. Database bucketing added latency in the sampled day-31 requests. All eight warm day-31/day-one ratios for the chart branch were within 1.5×, with a maximum of 1.48×. The replay measures synthetic ingestion on a development machine. Shared-host latency and headroom remain part of [#22](https://github.com/mattporritt/django-solarweather/issues/22).
