@@ -3,15 +3,15 @@ export const reading = (value, places = 1, divisor = 1) =>
     Number.isFinite(value) ? (value / divisor).toFixed(places) : '—';
 
 export const updateCharts = (charts, data) => {
-    const clock = new Intl.DateTimeFormat('en-GB', {
+    const clockOptions = {
         timeZone: document.documentElement.dataset.timezone,
         hour: '2-digit',
         minute: '2-digit',
-    });
+    };
+    const clock = new Intl.DateTimeFormat('en-GB', clockOptions);
+    const secondsClock = new Intl.DateTimeFormat('en-GB', {...clockOptions, second: '2-digit'});
     const tooltipClock = new Intl.DateTimeFormat('en-GB', {
-        timeZone: document.documentElement.dataset.timezone,
-        hour: '2-digit',
-        minute: '2-digit',
+        ...clockOptions,
         second: '2-digit',
         timeZoneName: 'shortOffset',
     });
@@ -20,7 +20,15 @@ export const updateCharts = (charts, data) => {
             continue;
         }
         const points = data[dataLabel].daily_trend;
-        chartObj.options.scales.x.ticks.callback = timestamp => clock.format(timestamp * 1000);
+        const ticks = chartObj.options.scales.x.ticks;
+        ticks.precision = 0;
+        if (points.length === 0) {
+            ticks.callback = () => undefined;
+        } else {
+            const span = points.at(-1)[0] - points[0][0];
+            const formatter = span < 3600 ? secondsClock : clock;
+            ticks.callback = timestamp => formatter.format(timestamp * 1000);
+        }
         chartObj.options.plugins.tooltip.callbacks.title = ([point]) => tooltipClock.format(point.parsed.x * 1000);
         chartObj.data.datasets[0].data = points.map(([timestamp, value]) => ({
             x: timestamp,

@@ -156,19 +156,26 @@ async function visit(label, check) {
     }
 }
 
-async function assertTimeChart(page, id, hasValue = true) {
-    await page.waitForFunction(async ([canvasId, populated]) => {
-        const chartModule = performance.getEntriesByType('resource').find(
-            entry => /\/chart\.esm(?:\.[a-f0-9]+)?\.js$/.test(entry.name),
-        );
-        if (!chartModule) return false;
-        const {Chart} = await import(chartModule.name);
-        const chart = Chart.getChart(canvasId);
-        const points = chart?.data.datasets[0].data ?? [];
-        return chart?.scales.x.type === 'linear' &&
-            (populated ? points.some(point => Number.isFinite(point.x) && Number.isFinite(point.y)) :
-                points.length === 0);
-    }, [id, hasValue]);
+async function assertTimeChart(page, id, expected = 'populated') {
+    await until(`Expected ${expected} time chart in #${id}`, () =>
+        page.evaluate(async ([canvasId, state]) => {
+            const chartModule = performance.getEntriesByType('resource').find(
+                entry => /\/chart\.esm(?:\.[a-f0-9]+)?\.js$/.test(entry.name),
+            );
+            if (!chartModule) return false;
+            const {Chart} = await import(chartModule.name);
+            const chart = Chart.getChart(canvasId);
+            if (chart?.scales.x.type !== 'linear') return false;
+            const points = chart.data.datasets[0].data;
+            const labels = chart.scales.x.ticks.map(tick => tick.label);
+            if (state === 'empty') return points.length === 0 && labels.length === 0;
+            if (state === 'single') {
+                return points.length === 1 && Number.isFinite(points[0].y) &&
+                    labels.length > 1 && labels.every(label => /^\d{2}:\d{2}:\d{2}$/.test(label)) &&
+                    new Set(labels).size === labels.length;
+            }
+            return points.some(point => Number.isFinite(point.x) && Number.isFinite(point.y));
+        }, [id, expected]));
 }
 
 async function waitForPower(watts) {
@@ -192,7 +199,7 @@ try {
         await openPage('/');
         await text('#observation-status', /^Waiting for the first reading\.$/);
         assert.equal(await page.locator('#outdoor-temp-now').textContent(), '—');
-        await assertTimeChart(page, 'indoor-temp-chart', false);
+        await assertTimeChart(page, 'indoor-temp-chart', 'empty');
         await openPage('/history/');
         assert.ok(await page.locator('#history-date').isDisabled());
         assert.deepEqual(requests, [['weather', '0']]);
@@ -242,6 +249,7 @@ for payload in (
             await page.locator('#history-cards').waitFor({state: 'visible'});
             assert.equal(await page.locator('#rain-rate').textContent(), value, date);
             assert.equal(await label.textContent(), units, date);
+            if (date === '2021-06-18') await assertTimeChart(page, 'outdoor-temp-chart', 'single');
         }
     });
 

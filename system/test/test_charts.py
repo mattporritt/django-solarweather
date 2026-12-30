@@ -2,6 +2,7 @@ from collections import defaultdict
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from django.db import connection
 from django.test import TestCase, override_settings
 
 from solar.models import SolarData
@@ -73,6 +74,41 @@ class ChartSeriesTest(TestCase):
                 self.insert(domain, model, metric, second_metric, [(start + 4, 100, 40)], 'other-source')
                 self.insert(domain, model, metric, second_metric, [(start - 1, 8, 4), (start + 86400, 8, 4)])
                 self.assertEqual(self.endpoint_series(domain, start, metric), expected)
+
+    def test_database_row_budget_for_live_and_history(self):
+        start = int(datetime(2025, 1, 7, tzinfo=ZONE).timestamp())
+        width = 86400 // BUCKETS
+        # Each bucket has distinct extrema, an extra known value and one missing value.
+        samples = [
+            (start + bucket * width + offset, value, value)
+            for bucket in range(BUCKETS)
+            for offset, value in enumerate((1, 2, 3, None))
+        ]
+        self.assertGreater(len(samples), 192)
+        for domain, model, metric, second_metric in DOMAIN_MODELS:
+            self.insert(domain, model, metric, second_metric, samples)
+            for history in (0, 1):
+                with self.subTest(domain=domain, history=history):
+                    chart_rows = defaultdict(list)
+
+                    def record_chart_rows(execute, sql, params, many, context):
+                        result = execute(sql, params, many, context)
+                        cursor = context['cursor']
+                        columns = tuple(column.name for column in cursor.description or ())
+                        for channel in (metric, second_metric):
+                            if columns in (('time_stamp', channel), ('chart_bucket', 'time_stamp', channel)):
+                                chart_rows[channel].append(cursor.rowcount)
+                        return result
+
+                    with connection.execute_wrapper(record_chart_rows):
+                        response = self.client.get('/dataajax/', {
+                            'dashboard': domain, 'timestamp': start, 'history': history,
+                        })
+                    self.assertEqual(response.status_code, 200)
+                    for channel in (metric, second_metric):
+                        self.assertEqual(len(chart_rows[channel]), 1, chart_rows)
+                        self.assertGreater(chart_rows[channel][0], 0, chart_rows)
+                        self.assertLessEqual(chart_rows[channel][0], 192, chart_rows)
 
     def test_dense_series_on_short_and_long_days(self):
         for month, day, hours in ((4, 6, 25), (10, 5, 23)):
