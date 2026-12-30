@@ -39,3 +39,32 @@ class SolarPeriodRevision(models.Model):
                 fields=('source_id', 'period', 'start'), name='solar_period_revision_unique',
             ),
         ]
+
+
+class CollectionState(models.Model):
+    """Bounded operational state for one source or the partition job."""
+
+    id = models.BigAutoField(primary_key=True)
+    domain = models.CharField(max_length=12)
+    source_id = models.CharField(max_length=64)
+    run_id = models.UUIDField(null=True)
+    last_started_at = models.DateTimeField(null=True)
+    last_finished_at = models.DateTimeField(null=True)
+    last_success_at = models.DateTimeField(null=True)
+    next_due_at = models.DateTimeField(null=True)
+    duration_seconds = models.FloatField(null=True)
+    error = models.CharField(max_length=24, blank=True)
+    failures = models.PositiveBigIntegerField(default=0)
+    rejected = models.PositiveBigIntegerField(default=0)
+    duplicates = models.PositiveBigIntegerField(default=0)
+    latest_observed_at = models.IntegerField(null=True)
+    last_arrival_at = models.DateTimeField(null=True)
+    last_interval_seconds = models.FloatField(null=True)
+    missed_intervals = models.PositiveBigIntegerField(default=0)
+    last_gap_started_at = models.DateTimeField(null=True)
+    last_recovered_at = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=('domain', 'source_id'), name='collection_state_source_unique'),
+        ]

@@ -24,7 +24,6 @@ COPY solar ./solar
 COPY solarweather ./solarweather
 COPY system ./system
 COPY weather ./weather
-COPY docker/poll-inverter.py ./docker/
 COPY --from=frontend /src/frontend-dist ./frontend-dist
 RUN DJANGO_SECRET_KEY=collectstatic-build-only python manage.py collectstatic --noinput
 

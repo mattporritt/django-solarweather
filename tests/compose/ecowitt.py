@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import time
 from subprocess import check_output, run
 from urllib.error import HTTPError
 from urllib.parse import urlencode
@@ -28,13 +29,15 @@ def main():
     project = f'sw-ecowitt-{uuid4().hex[:10]}'
     env = {
         **os.environ, 'COMPOSE_PROJECT_NAME': project, 'COMPOSE_PROFILES': '',
+        'DJANGO_SECRET_KEY': 'compose-replay-only', 'POSTGRES_PASSWORD': 'compose-replay-app-only',
+        'POSTGRES_ADMIN_PASSWORD': 'compose-replay-admin-only',
         'WEB_BIND': '127.0.0.1', 'WEB_PORT': str(port),
         'DJANGO_ALLOWED_HOSTS': '127.0.0.1', 'TIME_ZONE': 'Australia/Melbourne',
         'WEATHER_ADAPTER': 'weather.adapters.EcowittWeatherAdapter', 'WEATHER_SOURCE_ID': SOURCE,
         'ECOWITT_PASSKEY': PASSKEY, 'SOLAR_ADAPTER': '', 'SOLAR_API': '', 'POSTGRES_DB': 'solarweather',
         'POSTGRES_USER': 'solarweather',
     }
-    compose = ['docker', 'compose', '-f', 'compose.yaml', '-p', project]
+    compose = ['docker', 'compose', '--env-file', os.devnull, '-f', 'compose.yaml', '-p', project]
 
     def compose_run(*args):
         run([*compose, *args], cwd=ROOT, env=env, check=True)
@@ -81,6 +84,24 @@ def main():
     assert len(samples) == 6
     try:
         compose_run('up', '-d', '--build', '--wait', '--wait-timeout', '150')
+        def wait_for_maintenance(expected):
+            for _ in range(40):
+                code, body = request('/source-health/')
+                assert code == 200
+                health = json.loads(body)
+                if health['maintenance']['state'] == expected:
+                    return health
+                time.sleep(0.25)
+            raise AssertionError(health)
+
+        # The historical migrations install legacy partition bounds. Startup
+        # should surface the audit failure while the application stays ready.
+        health = wait_for_maintenance('error')
+        assert health['maintenance']['error'] == 'partition_check_failed', health
+        assert set(health['sources']) == {'weather'}
+        assert health['sources']['weather']['transport'] == 'push'
+        assert request('/healthz/')[0] == 200
+
         # Deliver row five late and check that row six still defines the day's latest.
         for sample in (*samples[:4], samples[5], samples[4]):
             assert request('/ecowitt', sample) == (200, b'success')
@@ -93,7 +114,7 @@ def main():
         # Force a real PostgreSQL write failure without interrupting Compose.
         sql('ALTER TABLE weather_weatherdata ADD CONSTRAINT replay_write_failure CHECK (outdoor_temp <> 20)')
         partial = {'dateutc': PARTIAL_TIME, 'tempf': '68', 'rainratein': '0'}
-        assert request('/ecowitt', partial) == (503, b'Storage unavailable')
+        assert request('/ecowitt', {**partial, 'dateutc': '2026-12-29 12:59:00'}) == (503, b'Storage unavailable')
         assert sql('SELECT count(*) FROM weather_weatherdata') == '6'
         sql('ALTER TABLE weather_weatherdata DROP CONSTRAINT replay_write_failure')
         assert request('/ecowitt', partial) == (200, b'success')
@@ -101,13 +122,25 @@ def main():
                    'AND indoor_temp IS NULL AND rain_rate = 0') == '1'
         verify_dashboards()
 
+        status, body = request('/source-health/')
+        assert status == 200
+        health = json.loads(body)['sources']['weather']
+        assert health['duplicates'] == 1 and health['rejected'] == 2, health
+        assert health['error'] is None and health['last_success_at'], health
+
+        # Ensure an uncovered historical month regardless of the test date.
+        assert request('/ecowitt', {'dateutc': '2000-01-01 01:00:00', 'tempf': '77'}) == (200, b'success')
         partition_command = [*compose, 'exec', '-T', 'web', 'python', 'manage.py', 'createpartitions']
         audit = run([*partition_command, '--check'], cwd=ROOT, env=env, capture_output=True, text=True)
         assert audit.returncode == 1, audit.stderr
-        assert 'uncovered [' in audit.stdout and 'default rows=7' in audit.stdout, audit.stdout
+        assert 'uncovered [' in audit.stdout and 'default month 2000-01: 1 row(s)' in audit.stdout, audit.stdout
         run([*partition_command, '--repair'], cwd=ROOT, env=env, check=True)
         audit = check_output([*partition_command, '--check'], cwd=ROOT, env=env, text=True)
         assert audit.count('default rows=0') == 2, audit
+        sql("UPDATE system_collectionstate SET next_due_at = CURRENT_TIMESTAMP WHERE domain = 'partitions'")
+        compose_run('restart', 'scheduler')
+        health = wait_for_maintenance('ok')
+        assert health['maintenance']['last_success_at'], health
         verify_dashboards()
 
         compose_run('exec', '-T', 'web', 'python', 'manage.py', 'shell', '-c',
@@ -115,7 +148,7 @@ def main():
         compose_run('up', '-d', '--no-deps', '--force-recreate', '--wait', '--wait-timeout', '150', 'web')
         verify_dashboards()
         assert request('/ecowitt', samples[-1]) == (200, b'success')
-        assert sql('SELECT count(*) FROM weather_weatherdata') == '7'
+        assert sql('SELECT count(*) FROM weather_weatherdata') == '8'
         print('Ecowitt Compose replay, partition audit and repair, forced write failure and cold-cache restart passed.')
     finally:
         compose_run('down', '--volumes')

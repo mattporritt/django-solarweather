@@ -10,7 +10,8 @@ SolarWeather has two independent adapter slots, one for weather and one for sola
 | `SOLAR_ADAPTER` | Fronius when `SOLAR_API` is set. Empty otherwise. |
 | `SOLAR_SOURCE_ID` | `legacy-fronius` |
 | `SOLAR_API` | Empty. For Fronius, set a hostname, IPv4 address or bracketed IPv6 address with an optional port. |
-| `POLL_SECONDS` | 20 seconds between scheduled solar polls in Compose |
+| `POLL_SECONDS` | 20 seconds between scheduled solar polls |
+| `POLL_TIMEOUT_SECONDS` | 20 seconds for the complete solar collection job |
 
 An empty adapter path disables collection and the dashboard for that slot. See the [installation modes](docker.md#choose-an-installation-mode). The source alias selects the readings used in the live dashboard, history and date selector. Keep the legacy aliases for existing devices, or set a new alias when equipment or site changes. To view the old source again, run with its alias. Each alias must be 1–64 letters, digits, dots, underscores or hyphens, starting with a letter or digit. Use an installation label and keep device identifiers and credentials out of it.
 
