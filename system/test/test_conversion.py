@@ -106,3 +106,9 @@ class ConversionUnitTestCase(TestCase):
 
         self.assertEqual(result_list[0][0], 1631855251)
         self.assertEqual(result_list[0][1], -3677.407)
+
+    def test_downsample_keeps_bucket_boundary_and_partial_bucket(self):
+        samples = [(number * 10, number) for number in range(1, 6)]
+        self.assertEqual(UnitConversion.downsample_data(samples, 2), [(15, 1.5), (35, 3.5), (50, 5)])
+        samples.insert(3, (35, None))
+        self.assertEqual(UnitConversion.downsample_data(samples, 2), [(15, 1.5), (30, 3), (35, None), (45, 4.5)])

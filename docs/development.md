@@ -63,6 +63,16 @@ Use the current `django-postgres-extra` 2.x pin with Django 5.2. Version 3.0.1 a
 
 `python manage.py rebuildcache` clears the configured cache and reads the current day, week, month and year totals if solar is enabled. Run it with the web process's cache settings to warm that cache. Weather reports are calculated from PostgreSQL. Other solar periods populate on demand, and dashboards recover from an empty cache without a rebuild.
 
+## Dashboard chart series
+
+Live and dated charts query the configured source for the selected site-local day. PostgreSQL filters by half-open Unix-second ranges so it can prune partitions. The existing calendar helper handles 23- and 25-hour days and filters out seconds that belong to another date during a midnight rollback.
+
+The database divides the UTC span into at most 64 equal-width buckets, rounded up to whole seconds. A day's last bucket may be shorter. Days with up to 192 observations return the original samples. On denser days, each bucket retains the actual minimum and maximum readings and their timestamps for each temperature, generation power and signed grid power series. Equal extrema use the earliest minimum and latest maximum. This preserves one-sample peaks and dips, including negative grid values. The database returns at most 192 input rows per series, and the API returns at most 255 points per series.
+
+Sparse series retain missing readings. Dense buckets retain the first missing timestamp per channel, and a run of completely empty buckets between recorded buckets adds one null point. Lines break at nulls. Short collection gaps within an occupied bucket can be hidden by this resolution. A zero remains a measured value, and a day without observations has no chart points or time labels. The browser plots elapsed seconds and formats labels in the site timezone. Series spanning less than an hour show seconds on the axis. Tooltips include the UTC offset to distinguish repeated local times.
+
+This is a read-only reporting change. Rolling back uses the prior application and rebuilt assets with the existing database.
+
 ## Browser and benchmark smoke checks
 
 After building and collecting the static files, put PostgreSQL's server binaries (`initdb` and `pg_ctl`) on `PATH`. With Google Chrome installed and the development Python environment active, run these commands from a checkout without `solarweather/settings_local.py`.

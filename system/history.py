@@ -83,8 +83,12 @@ def readings_in_ranges(rows, ranges):
     return rows.filter(bounds)
 
 
-def period_readings(rows, period, parts):
-    """Apply half-open integer bounds so PostgreSQL can prune partitions."""
+def period_ranges(period, parts):
     start = date(parts['year'], parts['month'] if period != 'year' else 1,
                  parts['day'] if period == 'day' else 1)
-    return readings_in_ranges(rows, calendar_ranges(start, period, get_default_timezone()))
+    return calendar_ranges(start, period, get_default_timezone())
+
+
+def period_readings(rows, period, parts):
+    """Apply half-open integer bounds so PostgreSQL can prune partitions."""
+    return readings_in_ranges(rows, period_ranges(period, parts))

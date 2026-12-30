@@ -87,7 +87,7 @@ The old polling rate yields 4,320 solar samples per 24 hours, or 133,920 over 31
 - Integrate valid adjacent samples as `(previous_W + current_W) / 2 × elapsed_seconds / 3600`. A linear 0–1,000 W ramp and its reverse each produce 500 Wh over one hour. Split valid cross-midnight intervals once. Flag gaps exceeding a documented per-source tolerance and report coverage.
 - Use Sunday as the week start to match the existing date helper. Key the week by the local start date. Test 29 December 2024 through 4 January 2025, with 5 January excluded, and an ordinary Sunday and Monday in the same week.
 - Maintain weather extrema and energy totals per source and local day. Combine closed days with the current partial day. Refresh affected intervals and neighbouring days after late arrivals. Make backfill resumable, bounded and safe to repeat. Keep current totals available or mark them incomplete during rebuilds.
-- Return bounded time buckets for charts, preserving gaps and the final partial bucket. Test [downsampling](../system/conversion.py#L107) with five values grouped in pairs. Use a separate peak statistic where averaging hides spikes.
+- Use [bounded chart series](development.md#dashboard-chart-series) with per-bucket extrema, visible gaps and the final partial bucket. Keep the raw observations for reporting and verification.
 - Inspect partition pruning and index cost with representative plans. Reconcile default-partition rows safely before adding ranges. Replace sampled endpoints and last-second cutoffs with exact month boundaries. Test [partition creation](../system/management/commands/createpartitions.py) twice and surface unexpected failures.
 
 ### Measurement protocol

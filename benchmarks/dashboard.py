@@ -5,6 +5,7 @@ import json
 import math
 import os
 import platform
+import re
 import resource
 import shlex
 import subprocess
@@ -26,6 +27,12 @@ from .workload import EPOCH, OUTPUT, SITE, database, insert, midnight, prepare, 
 
 ENDPOINTS = ("weather-live", "weather-history", "solar-live", "solar-history")
 CURRENT = threading.local()
+# Match the original two-column chart SELECTs as well as their windowed replacement.
+RAW_CHART_SELECT = re.compile(
+    r'^SELECT "(?:weather_weatherdata|solar_solardata)"\."time_stamp" AS "time_stamp", '
+    r'"(?:weather_weatherdata|solar_solardata)"\."'
+    r'(indoor_temp|outdoor_temp|grid_power_usage_real|inverter_ac_power)" AS "\1" FROM '
+)
 
 
 def timed(function, key):
@@ -57,7 +64,7 @@ def instrumentation():
 def request(barrier, endpoint, timestamp):
     dashboard, mode = endpoint.split("-")
     params = {"dashboard": dashboard, "history": int(mode == "history"), "timestamp": timestamp}
-    row = CURRENT.row = dict(queries=0, sql_ms=0, integration_ms=0, json_ms=0)
+    row = CURRENT.row = dict(queries=0, sql_ms=0, integration_ms=0, json_ms=0, chart_rows=0)
     slowest = None
 
     def profile(execute, sql, params, many, context):
@@ -67,6 +74,8 @@ def request(barrier, endpoint, timestamp):
         elapsed = (perf_counter() - start) * 1000
         row["queries"] += 1
         row["sql_ms"] += elapsed
+        if '"chart_bucket"' in sql or RAW_CHART_SELECT.match(sql):
+            row["chart_rows"] += context["cursor"].rowcount
         if sql.startswith("SELECT") and (not slowest or elapsed > slowest[0]):
             slowest = (elapsed, sql, params)
         return result
@@ -108,7 +117,7 @@ def summarise(rows, endpoint, phase):
     good = [row for row in rows if "error" not in row]
     metrics = {}
     if good:
-        for key in ("elapsed_ms", "sql_ms", "integration_ms", "json_ms", "queries", "response_bytes"):
+        for key in ("elapsed_ms", "sql_ms", "integration_ms", "json_ms", "queries", "chart_rows", "response_bytes"):
             metrics[key] = percentiles([row[key] for row in good])
     limit = 500 if phase == "warm" and endpoint.endswith("-live") else 2000
     misses = []

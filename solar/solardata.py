@@ -28,7 +28,7 @@ from django.utils.timezone import get_default_timezone
 from django.db import transaction
 from django.db.models import Max
 from system.freshness import observation_status
-from system.conversion import UnitConversion
+from system.charts import chart_series
 from system.history import calendar_ranges, date_range, period_readings, readings_in_ranges
 from system.models import SolarPeriodRevision
 from system.observations import adapter_path, readings, solar_period_start, source_id
@@ -202,10 +202,7 @@ class SolarData:
         :return: The trend data.
         """
 
-        if period not in ('year', 'month', 'day'):
-            return []
-        rows = period_readings(readings('solar'), period, time_obj)
-        return list(rows.order_by('time_stamp').values_list('time_stamp', metric))
+        return chart_series(readings('solar'), metric, period, time_obj)
 
     @staticmethod
     def get_data(timestamp: int = 0) -> dict:
@@ -240,19 +237,8 @@ class SolarData:
             if metric in SolarData.accumulated_metrics:
                 result_data[metric].update({period: totals[metric] for period, totals in energy.items()})
 
-            # Get the trend data.
             if metric in SolarData.solar_trends:
-                # We use slicing here to do some quick and dirty down sampling.
-                # Down sampling is based on number of elements (told you it was dirty).
-                trend_list = SolarData.get_trend(metric, 'day', date_object)
-                list_size = len(trend_list)
-
-                if list_size <= 250:
-                    result_data[metric]['daily_trend'] = trend_list
-                elif (list_size > 250) or (list_size < 100):
-                    result_data[metric]['daily_trend'] = UnitConversion.downsample_data(trend_list, 50)
-                else:
-                    result_data[metric]['daily_trend'] = UnitConversion.downsample_data(trend_list, 100)
+                result_data[metric]['daily_trend'] = SolarData.get_trend(metric, 'day', date_object)
 
         # Get some solar related data from the weather station.
         light = {}
@@ -303,18 +289,7 @@ class SolarData:
             if metric in SolarData.accumulated_metrics:
                 result_data[metric].update({period: totals[metric] for period, totals in energy.items()})
 
-            # Get the trend data.
             if metric in SolarData.solar_trends:
-                # We use slicing here to do some quick and dirty down sampling.
-                # Down sampling is based on number of elements (told you it was dirty).
-                trend_list = SolarData.get_trend(metric, 'day', date_object)
-                list_size = len(trend_list)
-
-                if list_size <= 250:
-                    result_data[metric]['daily_trend'] = trend_list
-                elif (list_size > 250) or (list_size < 100):
-                    result_data[metric]['daily_trend'] = UnitConversion.downsample_data(trend_list, 50)
-                else:
-                    result_data[metric]['daily_trend'] = UnitConversion.downsample_data(trend_list, 100)
+                result_data[metric]['daily_trend'] = SolarData.get_trend(metric, 'day', date_object)
 
         return result_data
