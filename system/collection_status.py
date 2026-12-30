@@ -20,21 +20,24 @@ def record_arrival(state, row, created, *, track_gaps=False):
     if not created:
         state.duplicates += 1
         return
-    if state.latest_observed_at is not None and row.time_stamp <= state.latest_observed_at:
-        return
+    if state.latest_observed_at is None or row.time_stamp > state.latest_observed_at:
+        state.latest_observed_at = row.time_stamp
+
+    # Receipt order can differ from observation order (or commit order).
     arrival = row.received_at
-    if state.last_arrival_at is not None:
-        arrival = max(arrival, state.last_arrival_at)
-        state.last_interval_seconds = (arrival - state.last_arrival_at).total_seconds()
+    previous = state.last_arrival_at
+    if previous is not None:
+        if arrival <= previous:
+            return
+        state.last_interval_seconds = (arrival - previous).total_seconds()
         if track_gaps:
             cadence = settings.WEATHER_PUSH_SECONDS
             jitter = settings.WEATHER_PUSH_JITTER_SECONDS
             missed = missed_slots(state.last_interval_seconds, cadence, jitter)
             if missed:
                 state.missed_intervals += missed
-                state.last_gap_started_at = state.last_arrival_at + timedelta(seconds=cadence + jitter)
+                state.last_gap_started_at = previous + timedelta(seconds=cadence + jitter)
                 state.last_recovered_at = arrival
-    state.latest_observed_at = row.time_stamp
     state.last_arrival_at = arrival
 
 

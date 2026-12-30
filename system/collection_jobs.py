@@ -192,8 +192,13 @@ def run_job(job, *, run_id=None, startup=False, manual=False):
         startup_due = startup and (
             state.last_started_at is None or current - state.last_started_at >= timedelta(minutes=1)
         )
-        if not manual and not startup_due and state.next_due_at and state.next_due_at > current:
-            return None, ''
+        if state.next_due_at and state.next_due_at > current:
+            # A worker can lose its database session while a device read is
+            # still active. No entry point may bypass its durable reservation.
+            if state.run_id is not None or not (manual or startup_due):
+                if manual:
+                    raise CommandError('Another collection job is running for this source.')
+                return None, ''
 
         state.last_started_at = current
         state.run_id = run_id or uuid4()

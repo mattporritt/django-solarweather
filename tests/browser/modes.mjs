@@ -94,9 +94,10 @@ async function startInverter(port, watts, ageSeconds = 0, beforeReading = async 
             response.writeHead(404).end();
             return;
         }
-        await beforeReading();
+        response.writeHead(200, {'Content-Type': 'application/json'});
+        await beforeReading(response);
         const timestamp = new Date(Date.now() - ageSeconds * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
-        response.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({
+        response.end(JSON.stringify({
             Head: {Timestamp: timestamp, Status: {Code: 0}},
             Body: {Data: {PAC: {Unit: 'W', Value: watts}}},
         }));
@@ -282,6 +283,46 @@ for payload in (
 
     await stop(scheduler);
     await closeServer(inverter);
+    let sessionLossReads = 0;
+    const {promise: releaseReading, resolve: releasePoll} = Promise.withResolvers();
+    inverter = await startInverter(0, 400, 0, async response => {
+        if (++sessionLossReads !== 1) return;
+        // Keep the first HTTP read active without hitting the adapter's idle timeout.
+        const heartbeat = setInterval(() => response.write(' '), 250);
+        try {
+            await releaseReading;
+        } finally {
+            clearInterval(heartbeat);
+        }
+    });
+    const sessionLoss = {
+        ...env, ...solar, SOLAR_API: `127.0.0.1:${inverter.address().port}`,
+        WEATHER_ADAPTER: '', SOLAR_SOURCE_ID: 'browser-session-loss', PGAPPNAME: 'browser-session-loss',
+    };
+    const manualPoll = () => run(python, ['manage.py', 'queryinverter'], {env: sessionLoss, timeout: 10_000});
+    try {
+        scheduler = await launch('scheduler-session-loss', ['manage.py', 'runcollector'], sessionLoss);
+        await until('The scheduled inverter read did not start.', () => sessionLossReads === 1);
+        const {stdout} = await run('psql', ['-h', pgData, '-p', env.POSTGRES_PORT, '-U', env.POSTGRES_USER,
+            '-d', env.POSTGRES_DB, '-XAt', '-v', 'ON_ERROR_STOP=1', '-c', `
+                SELECT pg_terminate_backend(pid, 2000)
+                FROM pg_locks JOIN pg_stat_activity USING (pid)
+                WHERE application_name = 'browser-session-loss' AND locktype = 'advisory' AND granted
+                    AND objsubid = 1 AND (classid::bigint << 32 | objid::bigint) =
+                        hashtextextended('solarweather:collection:solar:browser-session-loss', 0)
+            `], {env});
+        assert.equal(stdout.trim(), 't', 'Exactly one in-flight worker lost its database session');
+        await assert.rejects(manualPoll(), {stderr: /Another collection job is running for this source/});
+        assert.equal(sessionLossReads, 1, 'The busy manual poll must not contact the inverter');
+        await stop(scheduler);
+    } finally {
+        releasePoll();
+    }
+    assert.match((await manualPoll()).stdout, /Successfully processed data/);
+    assert.equal(sessionLossReads, 2, 'One manual poll must run after the worker exits');
+    await closeServer(inverter);
+    console.log('Manual polling after scheduled database session loss passed.');
+
     let slowReads = 0;
     inverter = await startInverter(port, 500, 0, async () => {
         slowReads++;

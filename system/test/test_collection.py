@@ -3,6 +3,7 @@ from threading import Event, Thread
 import time
 from unittest.mock import patch
 from urllib.parse import urlencode
+from uuid import uuid4
 
 from django.core.management import call_command, CommandError
 from django.db import connections, IntegrityError
@@ -83,8 +84,49 @@ class PushHealthTests(TestCase):
         self.assertFalse(WeatherData.objects.filter(time_stamp=int(failed.timestamp())).exists())
         self.assertEqual(WeatherData.objects.get(time_stamp=int(recovered.timestamp())).outdoor_temp, 0)
 
+    def test_late_observations_keep_receipt_cadence_current(self):
+        newest = self.START - timedelta(minutes=5)
+        for index in range(3):
+            observed = newest - timedelta(seconds=60 * index)
+            received = self.START + timedelta(seconds=60 * index)
+            self.assertEqual(self.upload(observed, received).status_code, 200)
+
+        replayed = received + timedelta(seconds=10)
+        self.assertEqual(self.upload(observed, replayed).status_code, 200)
+        status = self.health(replayed)
+        self.assertEqual(WeatherData.objects.count(), 3)
+        self.assertEqual(status['duplicates'], 1)
+        self.assertEqual(status['last_observed_at'], int(newest.timestamp()))
+        self.assertEqual(status['age_seconds'], 430)
+        self.assertTrue(status['stale'])
+        self.assertEqual(status['arrival_age_seconds'], 10)
+        self.assertEqual(status['last_interval_seconds'], 60)
+        self.assertEqual(status['missed_intervals'], 0)
+        self.assertEqual(status['current_missed_intervals'], 0)
+        self.assertIsNone(status['current_gap_started_at'])
+
 
 class CollectionWorkerTests(TransactionTestCase):
+    def test_startup_waits_for_the_active_reservation_to_expire(self):
+        job = Job('partitions', '', 604800, 90)
+        current = datetime(2026, 12, 29, 12, tzinfo=timezone.utc)
+        expiry = current + timedelta(seconds=30)
+        state = CollectionState.objects.create(
+            **job.key, run_id=uuid4(), last_started_at=current - timedelta(seconds=72), next_due_at=expiry,
+        )
+        with patch('system.collection_jobs.maintain_partitions') as maintain:
+            with patch('system.collection_jobs.now', return_value=current):
+                self.assertEqual(run_job(job, startup=True), (None, ''))
+                maintain.assert_not_called()
+                state.refresh_from_db()
+                self.assertEqual(state.next_due_at, expiry)
+            with patch('system.collection_jobs.now', return_value=expiry):
+                self.assertEqual(run_job(job, startup=True), (None, ''))
+                maintain.assert_called_once()
+        state.refresh_from_db()
+        self.assertIsNone(state.run_id)
+        self.assertEqual(state.last_success_at, expiry)
+
     @override_settings(SOLAR_ADAPTER='system.test.test_observations.FakeSolar')
     def test_manual_poll_and_replica_use_same_lock(self):
         job = Job('solar', 'legacy-fronius', 20, 1)
