@@ -166,7 +166,7 @@ class ObservationEntryPointTests(TestCase):
         self.assertFalse(SolarData.objects.exists())
 
 
-@override_settings(POLL_SECONDS=3600)  # Synthetic inverter samples are one hour apart.
+@override_settings(SOLAR_POLL_SECONDS=3600)  # Synthetic inverter samples are one hour apart.
 class ObservationTransactionTests(TransactionTestCase):
     def setUp(self):
         cache.clear()
@@ -349,7 +349,7 @@ class ObservationTransactionTests(TransactionTestCase):
             ), 200)
             self.assertEqual(SolarReporting.get_accumulated('inverter_ac_power', period, time_obj), 200)
 
-    @override_settings(POLL_SECONDS=20)
+    @override_settings(SOLAR_POLL_SECONDS=20)
     def test_late_neighbour_invalidates_previous_period_and_gap_policy_is_cached_separately(self):
         midnight = datetime(2023, 1, 1, tzinfo=get_default_timezone())  # Sunday
         before = midnight - timedelta(seconds=10)
@@ -363,7 +363,7 @@ class ObservationTransactionTests(TransactionTestCase):
         self.assertEqual(totals(), [None] * 4)
         self.store_solar(midnight + timedelta(seconds=10), 360)
         self.assertEqual(totals(), [1] * 4)
-        with override_settings(POLL_SECONDS=5):
+        with override_settings(SOLAR_POLL_SECONDS=5):
             self.assertEqual(totals(), [None] * 4)
         self.assertEqual(totals(), [1] * 4)
 

@@ -446,8 +446,10 @@ for domain, metric, unit, hour, value in ${JSON.stringify(samples)}:
     await startWeb('combined-restarted', solar);
     assert.deepEqual(await snapshot(), warm);
     await run(python, ['manage.py', 'shell', '-c', `
+from unittest import TestCase
 from unittest.mock import patch
 
+from django.core.cache import cache
 from django.core.management import call_command
 from django.utils.timezone import localtime
 
@@ -455,10 +457,19 @@ from solar.solardata import SolarData
 
 today = localtime()
 period_date = {'year': today.year, 'month': today.month, 'day': today.day}
+periods = ('day', 'week', 'month', 'year')
+
+cache.clear()
+for period in periods:
+    message = f'Solar cache miss for {period}'
+    with patch.object(SolarData, 'integrate', side_effect=AssertionError(message)):
+        with TestCase().assertRaisesRegex(AssertionError, message):
+            SolarData.get_period_energy(period, period_date)
+
 with patch('system.management.commands.rebuildcache.localtime', return_value=today):
     call_command('rebuildcache')
-with patch.object(SolarData, 'get_accumulated_area', side_effect=AssertionError('Solar cache miss')):
-    for period in ('day', 'week', 'month', 'year'):
+for period in periods:
+    with patch.object(SolarData, 'integrate', side_effect=AssertionError(f'Solar cache miss for {period}')):
         SolarData.get_period_energy(period, period_date)
 `], {env: {...env, ...solar}});
     assert.deepEqual(await snapshot(), warm);

@@ -158,7 +158,7 @@ class SolarData:
         metrics = metrics or SolarData.accumulated_metrics
         tz = get_default_timezone()
         # Allow two missed polls, but never interpolate across more than an hour.
-        max_gap = min(3 * settings.POLL_SECONDS, 3600)
+        max_gap = min(3 * settings.SOLAR_POLL_SECONDS, 3600)
 
         key = None
         if usecache and not transaction.get_connection().in_atomic_block:

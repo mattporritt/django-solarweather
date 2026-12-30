@@ -37,7 +37,7 @@ class EnergyTests(SimpleTestCase):
                 self.assertEqual(SolarData.get_accumulated_area(rows, 'watts', 't'), expected)
 
 
-@override_settings(TIME_ZONE=SITE.key, POLL_SECONDS=20)
+@override_settings(TIME_ZONE=SITE.key, SOLAR_POLL_SECONDS=20)
 class PeriodEnergyTests(TestCase):
     def store(self, observed, watts, grid=None):
         channels = {GENERATED: 'W', GRID: 'W'}
@@ -59,7 +59,7 @@ class PeriodEnergyTests(TestCase):
             self.assertEqual(data['energy_coverage']['day'], {
                 'period_seconds': 86400, GENERATED: 80, USED: 60,
             })
-        with override_settings(POLL_SECONDS=30):
+        with override_settings(SOLAR_POLL_SECONDS=30):
             self.assertAlmostEqual(self.energy(start)[GENERATED], 7.05)
 
     def test_split_midnight_ramp_across_month_and_year(self):
@@ -117,7 +117,7 @@ class PeriodEnergyTests(TestCase):
                 self.assertEqual(data[GENERATED]['week'], 6 if offset < 7 else 2)
                 self.assertEqual(data[USED]['week'], 6 if offset < 7 else 4)
 
-    @override_settings(POLL_SECONDS=3600)
+    @override_settings(SOLAR_POLL_SECONDS=3600)
     def test_short_and_long_days_use_elapsed_utc_seconds(self):
         for month, day, hours in ((4, 6, 25), (10, 5, 23)):
             midnight = datetime(2025, month, day, tzinfo=SITE)
