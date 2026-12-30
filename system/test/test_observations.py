@@ -166,6 +166,7 @@ class ObservationEntryPointTests(TestCase):
         self.assertFalse(SolarData.objects.exists())
 
 
+@override_settings(SOLAR_POLL_SECONDS=3600)  # Synthetic inverter samples are one hour apart.
 class ObservationTransactionTests(TransactionTestCase):
     def setUp(self):
         cache.clear()
@@ -323,9 +324,11 @@ class ObservationTransactionTests(TransactionTestCase):
         self.assertEqual(week_total(monday), 100)
         self.assertEqual(week_total(new_year), 100)
         self.store_solar(sunday, 100)
-        self.assertEqual(week_total(monday), 2500)
-        self.assertEqual(week_total(new_year), 2500)
-        self.assertEqual(week_total(sunday), 2500)
+        self.assertEqual(week_total(monday), 100)  # No energy across the overnight gap.
+        self.store_solar(sunday + timedelta(hours=1), 100)
+        self.assertEqual(week_total(monday), 200)
+        self.assertEqual(week_total(new_year), 200)
+        self.assertEqual(week_total(sunday), 200)
         self.assertIsNone(week_total(sunday + timedelta(days=7)))
 
     @override_settings(TIME_ZONE='Australia/Melbourne')
@@ -346,20 +349,37 @@ class ObservationTransactionTests(TransactionTestCase):
             ), 200)
             self.assertEqual(SolarReporting.get_accumulated('inverter_ac_power', period, time_obj), 200)
 
+    @override_settings(SOLAR_POLL_SECONDS=20)
+    def test_late_neighbour_invalidates_previous_period_and_gap_policy_is_cached_separately(self):
+        midnight = datetime(2023, 1, 1, tzinfo=get_default_timezone())  # Sunday
+        before = midnight - timedelta(seconds=10)
+        parts = SolarReporting.get_date_obj(before.timestamp())
+        periods = ('day', 'week', 'month', 'year')
+
+        def totals():
+            return [SolarReporting.get_accumulated('inverter_ac_power', period, parts) for period in periods]
+
+        self.store_solar(before, 360)
+        self.assertEqual(totals(), [None] * 4)
+        self.store_solar(midnight + timedelta(seconds=10), 360)
+        self.assertEqual(totals(), [1] * 4)
+        with override_settings(SOLAR_POLL_SECONDS=5):
+            self.assertEqual(totals(), [None] * 4)
+        self.assertEqual(totals(), [1] * 4)
+
     def test_commit_during_energy_cache_fill_leaves_next_reader_fresh(self):
         first = datetime(2024, 2, 16, 10, tzinfo=get_default_timezone())
         self.store_solar(first, 100)
         self.store_solar(first + timedelta(hours=1), 100)
         time_obj = SolarReporting.get_date_obj(first.timestamp())
-        integrate = SolarReporting.get_accumulated_area
+        integrate = SolarReporting.integrate
 
-        def commit_after_query(rows, metric, time_field):
-            total = integrate(rows, metric, time_field)
-            if metric == 'inverter_ac_power':
-                self.store_solar(first + timedelta(hours=2), 100)
+        def commit_after_query(*args):
+            total = integrate(*args)
+            self.store_solar(first + timedelta(hours=2), 100)
             return total
 
-        with patch.object(SolarReporting, 'get_accumulated_area', side_effect=commit_after_query):
+        with patch.object(SolarReporting, 'integrate', side_effect=commit_after_query):
             self.assertEqual(SolarReporting.get_accumulated('inverter_ac_power', 'day', time_obj), 100)
         self.assertEqual(SolarReporting.get_accumulated('inverter_ac_power', 'day', time_obj), 200)
 

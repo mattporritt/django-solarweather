@@ -10,7 +10,7 @@ SolarWeather has two independent adapter slots, one for weather and one for sola
 | `SOLAR_ADAPTER` | Fronius when `SOLAR_API` is set. Empty otherwise. |
 | `SOLAR_SOURCE_ID` | `legacy-fronius` |
 | `SOLAR_API` | Empty. For Fronius, set a hostname, IPv4 address or bracketed IPv6 address with an optional port. |
-| `POLL_SECONDS` | 20 seconds between scheduled solar polls |
+| `POLL_SECONDS` | Positive integer seconds between scheduled solar polls (default 20). Set the same value for web and collection processes so reports use the collection cadence. |
 | `POLL_TIMEOUT_SECONDS` | 20 seconds for the complete solar collection job |
 
 An empty adapter path disables collection and the dashboard for that slot. See the [installation modes](docker.md#choose-an-installation-mode). The source alias selects the readings used in the live dashboard, history and date selector. Keep the legacy aliases for existing devices, or set a new alias when equipment or site changes. To view the old source again, run with its alias. Each alias must be 1–64 letters, digits, dots, underscores or hyphens, starting with a letter or digit. Use an installation label and keep device identifiers and credentials out of it.
@@ -79,6 +79,18 @@ To reverse before accepting partial samples, stop collectors and web workers, ta
 The [WS2910 trial](device-discovery.md#physical-trial-results) supplied six filtered samples in [#5](https://github.com/mattporritt/django-solarweather/issues/5). Map the retained fields in [#31](https://github.com/mattporritt/django-solarweather/issues/31) before merging [#12](https://github.com/mattporritt/django-solarweather/issues/12). Keep rain rate separate from cumulative counters and current gust separate from daily maximum gust. Validate the physical application path in [#32](https://github.com/mattporritt/django-solarweather/issues/32).
 
 For simulated verification run `python manage.py test system.test.test_observations solar.test.test_solardata weather.test --noinput`. To rehearse an upgrade, load `weatherdata` and `solardata` with pre-upgrade code into disposable PostgreSQL, run the new migrations, and compare raw row counts, timestamps and measurements with the baseline. The suites use synthetic uploads and mocked inverter responses. Ecowitt and replacement inverter integration remain tracked in [#12](https://github.com/mattporritt/django-solarweather/issues/12) and [#19](https://github.com/mattporritt/django-solarweather/issues/19).
+
+## Solar energy and coverage
+
+Solar reports integrate the mean of two adjacent power readings in W over the elapsed UTC hours. For example, a linear change from 0 to 1,000 W over an hour gives 500 Wh in either direction. The old calculation added the change in power to the mean. This exaggerated rises and could count falling generation as negative energy. Summing rectangles and triangles for the 207 intervals in the September 2021 fixture gives 14,529,022.5 watt-seconds over 4,140 seconds, or 4,035.8396 Wh instead of 4,020.6515 Wh.
+
+Reports allow up to three poll intervals between readings (60 seconds by default), capped at one hour. This tolerates two missed polls. A larger gap or a missing endpoint leaves the interval unmeasured for that channel. Nothing is extrapolated before the first or after the last sample. Ties in legacy data use the lowest row ID for integration. Raw observations, peaks and trend points are unchanged.
+
+Periods include their local start and exclude the next start. A valid interval spanning midnight uses the interpolated power at midnight to split the energy between dates. An observation outside the period can supply an endpoint but does not enter that period's chart. The same rule applies at week, month and year changes.
+
+Both dashboards return `energy_coverage` for `day`, `week` and `month`. Each contains the actual `period_seconds` in the site timezone and the number of measured seconds for `inverter_ac_power` and `power_consumption`. Partial coverage includes a period still in progress. A channel with no valid interval shows an em dash. A measured zero stays zero.
+
+The new cache version and gap limit separate these totals from earlier calculations. Restart web workers with the same poll interval as the collector. Totals rebuild on demand without a migration or a rewrite of the observations. To revert the calculation, restore the previous code and clear the application cache.
 
 ## Latest readings and reporting cache
 

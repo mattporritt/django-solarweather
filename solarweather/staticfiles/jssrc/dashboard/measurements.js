@@ -2,6 +2,20 @@
 export const reading = (value, places = 1, divisor = 1) =>
     Number.isFinite(value) ? (value / divisor).toFixed(places) : '—';
 
+export const updateEnergyCoverage = (coverage) => {
+    const status = document.getElementById('energy-coverage');
+    if (!status || !coverage) {
+        return;
+    }
+    const partial = [];
+    for (const [period, {period_seconds, ...channels}] of Object.entries(coverage)) {
+        if (Object.values(channels).some(seconds => seconds > 0 && seconds < period_seconds)) {
+            partial.push(period);
+        }
+    }
+    status.textContent = partial.length ? `Partial coverage (${partial.join(', ')})` : '';
+};
+
 export const updateCharts = (charts, data) => {
     const clockOptions = {
         timeZone: document.documentElement.dataset.timezone,

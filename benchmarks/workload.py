@@ -26,7 +26,7 @@ def midnight(days):
 
 
 @contextmanager
-def database():
+def database(poll_seconds=20):
     """Only ever run against a new, private, socket-only PostgreSQL cluster."""
     if settings.configured:
         raise RuntimeError("Run in its own Python process, outside manage.py.")
@@ -60,6 +60,7 @@ def database():
                 WEATHER_ADAPTER="weather.adapters.LegacyWeatherAdapter",
                 SOLAR_ADAPTER="solar.adapters.FroniusAdapter",
                 SOLAR_API="inverter.invalid",
+                SOLAR_POLL_SECONDS=poll_seconds,
                 WEATHER_SOURCE_ID=SOURCE_IDS["weather"],
                 SOLAR_SOURCE_ID=SOURCE_IDS["solar"],
                 ROOT_URLCONF="solarweather.urls",
