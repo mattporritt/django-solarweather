@@ -156,6 +156,21 @@ async function visit(label, check) {
     }
 }
 
+async function assertTimeChart(page, id, hasValue = true) {
+    await page.waitForFunction(async ([canvasId, populated]) => {
+        const chartModule = performance.getEntriesByType('resource').find(
+            entry => /\/chart\.esm(?:\.[a-f0-9]+)?\.js$/.test(entry.name),
+        );
+        if (!chartModule) return false;
+        const {Chart} = await import(chartModule.name);
+        const chart = Chart.getChart(canvasId);
+        const points = chart?.data.datasets[0].data ?? [];
+        return chart?.scales.x.type === 'linear' &&
+            (populated ? points.some(point => Number.isFinite(point.x) && Number.isFinite(point.y)) :
+                points.length === 0);
+    }, [id, hasValue]);
+}
+
 async function waitForPower(watts) {
     await until(`Scheduler did not store ${watts} W. See ${scheduler.log}.`, async () => {
         assert.equal(scheduler.child.exitCode, null, 'The scheduler exited');
@@ -177,6 +192,7 @@ try {
         await openPage('/');
         await text('#observation-status', /^Waiting for the first reading\.$/);
         assert.equal(await page.locator('#outdoor-temp-now').textContent(), '—');
+        await assertTimeChart(page, 'indoor-temp-chart', false);
         await openPage('/history/');
         assert.ok(await page.locator('#history-date').isDisabled());
         assert.deepEqual(requests, [['weather', '0']]);
@@ -190,6 +206,7 @@ try {
         await openPage('/history/');
         await page.locator('#history-cards').waitFor({state: 'visible'});
         assert.equal(await page.locator('#history-date').inputValue(), '2021-06-17');
+        await assertTimeChart(page, 'indoor-temp-chart');
         assert.deepEqual(requests, [['weather', '0'], ['weather', '1']]);
     });
 
@@ -246,11 +263,13 @@ for payload in (
     await visit('solar only', async (page, openPage, text, requests) => {
         await openPage('/');
         await text('#current-usage-from-solar', /^0\.000$/);
+        await assertTimeChart(page, 'solar-generation-chart');
         assert.equal(await page.locator('a[href="/history/"], #dashboard-light-card').count(), 0);
         assert.equal(await page.locator('#current-usage-from-grid').textContent(), '—');
         await openPage('/solar/history/');
         await page.locator('#history-cards').waitFor({state: 'visible'});
         assert.equal(await page.locator('#peak-usage-from-solar').textContent(), '0.000');
+        await assertTimeChart(page, 'solar-generation-chart');
         assert.deepEqual(requests, [['solar', '0'], ['solar', '1']]);
     });
 

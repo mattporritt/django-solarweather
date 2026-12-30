@@ -53,7 +53,6 @@ class WeatherChartConfig {
         this.config = {
             type: chartType,
             data: {
-                labels: [],
                 datasets: [{
                     backgroundColor: '#c68200',
                     borderColor: '#FF8C00',
@@ -70,6 +69,7 @@ class WeatherChartConfig {
                 },
                 scales: {
                     x: {
+                        type: 'linear',
                         grid: {
                             color: 'rgb(255, 255, 255, 0.5)',
                         },

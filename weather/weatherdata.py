@@ -24,10 +24,10 @@
 
 from django.db.models import Max, Min
 from system.freshness import observation_status
-from system.conversion import UnitConversion
+from system.charts import chart_series
 from system.history import date_range, period_readings
 from system.observations import WEATHER_CHANNELS, readings, source_id
-from datetime import datetime, timedelta
+from datetime import datetime
 from django.utils.timezone import get_default_timezone
 import math
 
@@ -170,19 +170,8 @@ class WeatherData:
                 result_data[metric][f'{label}_min'] = values[f'{metric}__min']
                 result_data[metric][f'{label}_max'] = values[f'{metric}__max']
 
-            # Get the trend data.
             if metric in WeatherData.weather_trends:
-                # We use slicing here to do some quick and dirty down sampling.
-                # Down sampling is based on number of elements (told you it was dirty).
-                trend_list = WeatherData.get_trend(metric, 'day', time_obj)
-                list_size = len(trend_list)
-
-                if list_size <= 250:
-                    result_data[metric]['daily_trend'] = trend_list
-                elif (list_size > 250) or (list_size < 100):
-                    result_data[metric]['daily_trend'] = UnitConversion.downsample_data(trend_list, 20)
-                else:
-                    result_data[metric]['daily_trend'] = UnitConversion.downsample_data(trend_list, 60)
+                result_data[metric]['daily_trend'] = WeatherData.get_trend(metric, 'day', time_obj)
 
         return result_data
 
@@ -197,21 +186,15 @@ class WeatherData:
         :return: The trend data.
         """
 
-        if period not in ('year', 'month', 'day'):
-            return []
-        rows = period_readings(readings('weather'), period, time_obj)
-        return list(rows.order_by('time_stamp').values_list('time_stamp', metric))
+        return chart_series(readings('weather'), metric, period, time_obj)
 
     @staticmethod
     def get_history(timestamp: int) -> dict:
         """Use the selected day's final observation, never the live cache."""
-        start = datetime.fromtimestamp(timestamp, get_default_timezone()).replace(
-            hour=0, minute=0, second=0, microsecond=0, fold=0
-        )
-        day_readings = readings('weather').filter(
-            time_stamp__gte=int(start.timestamp()),
-            time_stamp__lt=int((start + timedelta(days=1)).timestamp()),
-        )
+        local_day = datetime.fromtimestamp(timestamp, get_default_timezone())
+        parts = {'year': local_day.year, 'month': local_day.month, 'day': local_day.day}
+        observations = readings('weather')
+        day_readings = period_readings(observations, 'day', parts)
         last = day_readings.order_by('-time_stamp', '-id').values(*WeatherData.weather_metrics).first()
         if last is None:
             return {}
@@ -227,8 +210,7 @@ class WeatherData:
             for metric, value in last.items()
         }
         for metric in WeatherData.weather_trends:
-            trend = list(day_readings.order_by('time_stamp').values_list('time_stamp', metric))
-            result[metric]['daily_trend'] = trend if len(trend) <= 250 else UnitConversion.downsample_data(trend, 20)
+            result[metric]['daily_trend'] = chart_series(observations, metric, 'day', parts)
         return result
 
     @staticmethod

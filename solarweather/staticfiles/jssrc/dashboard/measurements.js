@@ -8,13 +8,24 @@ export const updateCharts = (charts, data) => {
         hour: '2-digit',
         minute: '2-digit',
     });
+    const tooltipClock = new Intl.DateTimeFormat('en-GB', {
+        timeZone: document.documentElement.dataset.timezone,
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        timeZoneName: 'shortOffset',
+    });
     for (const {chartObj, dataLabel, invert} of Object.values(charts)) {
         if (!chartObj) {
             continue;
         }
         const points = data[dataLabel].daily_trend;
-        chartObj.data.labels = points.map(([timestamp]) => clock.format(timestamp * 1000));
-        chartObj.data.datasets[0].data = points.map(([, value]) => invert && value !== null ? -value : value);
+        chartObj.options.scales.x.ticks.callback = timestamp => clock.format(timestamp * 1000);
+        chartObj.options.plugins.tooltip.callbacks.title = ([point]) => tooltipClock.format(point.parsed.x * 1000);
+        chartObj.data.datasets[0].data = points.map(([timestamp, value]) => ({
+            x: timestamp,
+            y: invert && value !== null ? -value : value,
+        }));
         chartObj.update();
     }
 };

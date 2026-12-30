@@ -70,11 +70,11 @@ class SolarChartConfig {
         this.config = {
             type: chartType,
             data: {
-                labels: [],
                 datasets: [{
                     backgroundColor: '#c68200',
                     borderColor: '#FF8C00',
                     data: [],
+                    ...(chartType === 'bar' && {barThickness: 3}),
                 }],
             },
             options: {
@@ -87,6 +87,7 @@ class SolarChartConfig {
                 },
                 scales: {
                     x: {
+                        type: 'linear',
                         grid: {
                             color: 'rgb(255, 255, 255, 0.5)',
                         },

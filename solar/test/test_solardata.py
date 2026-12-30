@@ -228,8 +228,10 @@ class SolarDataUnitTestCase(TestCase):
         solar_data = SolarData()
         result_data = solar_data.get_trend('grid_power_usage_real', 'day', time_obj)
 
-        self.assertEqual(result_data[0][0], 1631855161)
-        self.assertEqual(result_data[-1][0], 1631859301)
+        self.assertTrue(all(1631855161 <= timestamp <= 1631859301 for timestamp, _ in result_data))
+        values = [value for _, value in result_data if value is not None]
+        self.assertEqual(min(values), -3906.15)
+        self.assertEqual(max(values), -603.62)
 
     def test_get_date_range(self):
         """

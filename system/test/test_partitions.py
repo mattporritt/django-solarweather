@@ -198,7 +198,8 @@ class PartitionTests(TransactionTestCase):
 
             for day, expected in ((date(2009, 10, 31), october), (date(2009, 11, 1), november)):
                 parts = {'year': day.year, 'month': day.month, 'day': day.day}
-                self.assertEqual(report.get_trend(metric, 'day', parts), expected)
+                self.assertEqual([point for point in report.get_trend(metric, 'day', parts)
+                                  if point[1] is not None], expected)
                 self.assertEqual(report.get_trend(metric, 'month', parts), expected)
         self.assertEqual(SolarReport.get_accumulated(
             'inverter_ac_power', 'month', {'year': 2009, 'month': 11, 'day': 1}, usecache=False,

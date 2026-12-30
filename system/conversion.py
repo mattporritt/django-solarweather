@@ -129,18 +129,15 @@ class UnitConversion:
                 counter = 0
                 time_count = 0
                 total_count = 0
-            elif counter < sample_size:
+            else:
                 time_count += data_tuple[0]
                 total_count += data_tuple[1]
                 counter += 1
-            else:
-                avg_count = total_count / counter
-                avg_time = int(time_count / counter)
-                avg_tuple = (avg_time, avg_count)
-                downsampled_list.append(avg_tuple)
-                total_count = 0
-                time_count = 0
-                counter = 0
+                if counter == sample_size:
+                    downsampled_list.append((int(time_count / counter), total_count / counter))
+                    counter = 0
+                    time_count = 0
+                    total_count = 0
 
         # Handle case where there is some left over data.
         if counter != 0:

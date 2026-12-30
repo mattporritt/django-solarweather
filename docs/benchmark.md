@@ -78,3 +78,13 @@ The 29 December 2026 replay compared base `1ecdfe9` with the #17 change on Apple
 | Solar / weather p95 insert lag | 3.82 / 6.65 ms | 3.85 / 6.09 ms |
 
 The daily solar plan switched from the calendar-day index to the timestamp index. The daily weather plan used the indoor-temperature index after pruning the default. The replay keeps the existing indexes. At day 31, four-client cold solar history p95 varied from 454 to 508 ms, and warm weather-live growth still exceeded 1.5× in both runs. These synthetic measurements establish pruning and describe the sampled index and insert costs. The shared-host soak remains a release check.
+
+## Bounded chart queries
+
+For [#16](https://github.com/mattporritt/django-solarweather/issues/16), run the same replay on the base and the chart branch. Copy the chart branch's `benchmarks/dashboard.py` into the disposable base checkout so both runs report `chart_rows`. This counts rows returned to Django by both chart selects combined, separately from SQL rows for latest readings, extrema or energy. Response bytes include the whole JSON response, and peak RSS covers the entire Python benchmark process.
+
+```sh
+python -m benchmarks.dashboard --days 1 31 365 --clients 1 4 --repeats 5 --check-responses
+```
+
+The [chart series guide](development.md#dashboard-chart-series) defines the point budget and which samples are displayed. The Django regression suite compares both domains and views against a Python reference across sparse and dense series, both Melbourne DST transitions, a narrow spike and dip, a gap, zero and null readings, and the final partial bucket.
