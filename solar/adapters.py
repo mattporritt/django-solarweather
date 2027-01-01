@@ -1,17 +1,26 @@
-"""Read Fronius Solar API inverter and optional meter measurements."""
+"""Read solar inverter and optional meter measurements."""
 
 from datetime import datetime
 from ipaddress import IPv4Address, IPv6Address
+import logging
+from queue import Empty
 import re
+from struct import error as StructError
 
 from django.conf import settings
+from django.utils.timezone import now
+from pysolarmanv5 import NoSocketAvailableError, PySolarmanV5, V5FrameError
 import requests
+from umodbus.client.serial.redundancy_check import CRCError
+from umodbus.exceptions import ModbusError
 
 from system.observations import AdapterUnavailable, InvalidObservation, Sample, SOLAR_CHANNELS, validate_measurements
 
 
 HOST_AND_PORT = re.compile(r'(\[[0-9a-fA-F:.]+\]|[a-zA-Z0-9.-]+)(?::([0-9]{1,5}))?')
 DNS_LABEL = re.compile(r'[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?')
+# The client traces logger serials and frame contents at DEBUG.
+SOLARMAN_LOGGER = logging.Logger('solar.solarman', level=logging.WARNING)
 
 
 def validate_address(address):
@@ -23,13 +32,14 @@ def validate_address(address):
         raise ValueError
     if host.startswith('['):
         IPv6Address(host[1:-1])
-        return
+        return host[1:-1], port
 
     hostname = host.removesuffix('.')
     if re.fullmatch(r'[0-9.]+', hostname):
         IPv4Address(hostname)
     elif len(hostname) > 253 or not all(DNS_LABEL.fullmatch(label) for label in hostname.split('.')):
         raise ValueError
+    return host, port
 
 
 class FroniusAdapter:
@@ -141,4 +151,67 @@ class FroniusAdapter:
             if (observed_at - sample.observed_at).total_seconds() <= 10
             for name, value in sample.measurements.items()
         }
+        return Sample(observed_at, values)
+
+
+class _SolisClient(PySolarmanV5):
+    def _send_receive_modbus_frame(self, request):
+        # Validate the input-register reply header before uModbus decodes it.
+        response = super()._send_receive_modbus_frame(request)
+        unit, function = request[:2]
+        if len(response) == 5 and response[:2] == bytes((unit, function | 0x80)):
+            return response  # uModbus checks the CRC and raises the Modbus exception.
+
+        quantity = int.from_bytes(request[4:6], 'big')
+        if response[:3] != bytes((unit, function, 2 * quantity)):
+            raise V5FrameError('Modbus reply does not match the input-register request.')
+        return response
+
+
+class SolisAdapter:
+    """Read the verified Solis-1P3K-4G generation block via its EN2-8M logger."""
+
+    domain = 'solar'
+    transport = 'pull'
+    channels = {'inverter_ac_power': 'W', 'inverter_daily_energy_wh': 'Wh'}
+
+    def __init__(self):
+        try:
+            self.host, port = validate_address(settings.SOLIS_LOGGER_ADDRESS)
+        except ValueError:
+            raise AdapterUnavailable('Set SOLIS_LOGGER_ADDRESS to a hostname or IP address with an optional port.') from None
+        self.port = int(port) if port else 8899
+        serial = settings.SOLIS_LOGGER_SERIAL
+        if not re.fullmatch(r'[0-9]{1,10}', serial) or not 1 <= int(serial) <= 0xffffffff:
+            raise AdapterUnavailable('Set SOLIS_LOGGER_SERIAL to the decimal serial of the logger.')
+        self.serial = int(serial)
+        if settings.SOLAR_SOURCE_ID == 'legacy-fronius':
+            raise AdapterUnavailable('Set SOLAR_SOURCE_ID to a distinct alias for the Solis inverter.')
+
+    def read(self):
+        try:
+            client = _SolisClient(
+                self.host, self.serial, port=self.port, mb_slave_id=1, socket_timeout=4,
+                auto_reconnect=False, logger=SOLARMAN_LOGGER,
+            )
+            try:
+                registers = client.read_input_registers(register_addr=3004, quantity=11)
+                # The device supplies no timestamp for this block.
+                observed_at = now().replace(microsecond=0)
+            finally:
+                client.disconnect()
+        except (Empty, NoSocketAvailableError, OSError, ModbusError):
+            raise AdapterUnavailable('Solis logger returned no generation reading.') from None
+        except (V5FrameError, CRCError, StructError, ValueError, IndexError, KeyError):
+            raise InvalidObservation('Malformed Solis generation response.') from None
+
+        if not isinstance(registers, list) or len(registers) != 11 or any(
+            type(word) is not int or not 0 <= word <= 0xffff for word in registers
+        ):
+            raise InvalidObservation('Malformed Solis generation register block.')
+
+        # High word first. Negative AC power cannot represent generated power.
+        values = {'inverter_daily_energy_wh': registers[10] * 100}
+        if registers[0] < 0x8000:
+            values['inverter_ac_power'] = (registers[0] << 16) | registers[1]
         return Sample(observed_at, values)

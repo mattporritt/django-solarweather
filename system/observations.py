@@ -79,6 +79,7 @@ SOLAR_CHANNELS = {
     'inverter_ac_current': Channel('A', 0),
     'inverter_ac_voltage': Channel('V', 0),
     'inverter_ac_power': POWER,
+    'inverter_daily_energy_wh': Channel('Wh', 0, 2147483647, integer=True),
     'inverter_dc_current': Channel('A', 0),
     'inverter_dc_voltage': Channel('V', 0),
     'power_consumption': POWER,
