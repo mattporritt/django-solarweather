@@ -95,7 +95,7 @@ def request(barrier, endpoint, timestamp):
             row["chart_rows"] += context["cursor"].rowcount
         if 'FROM "system_dailysummary"' in sql:
             row["summary_rows"] += context["cursor"].rowcount
-        if sql.startswith("SELECT") and (not slowest or elapsed > slowest[0]):
+        if sql.lstrip("(").startswith("SELECT") and (not slowest or elapsed > slowest[0]):
             slowest = (elapsed, sql, params)
         return result
 
@@ -233,7 +233,7 @@ def daily_peak_plans(timestamp):
         selects = []
 
         def capture(execute, sql, params, many, context):
-            if sql.startswith('SELECT'):
+            if sql.lstrip('(').startswith('SELECT'):
                 selects.append((0, sql, params))
             return execute(sql, params, many, context)
 

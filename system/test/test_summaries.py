@@ -225,3 +225,30 @@ class SummaryRebuildTests(TransactionTestCase):
         self.assertFalse(read('solar', end)['summary_complete']['month'])
         call_command('rebuildsummaries', **args)
         self.assertEqual(read('solar', end), totals)
+
+    def test_completion_during_a_restart_does_not_mark_stale_totals_complete(self):
+        start, end = date(2025, 1, 2), date(2025, 1, 3)
+        arguments = {'domain': 'solar', 'start': start, 'end': end, 'batch_days': 1, 'verbosity': 0}
+        for second in (0, 20):
+            inserted(SolarData, local(2025, 1, 3, 12, second=second), **{GENERATION: 180})
+        call_command('rebuildsummaries', **arguments)
+        inserted(SolarData, local(2025, 1, 3, 12, second=40), **{GENERATION: 180})
+        call_command('rebuildsummaries', restart=True, max_batches=1, **arguments)
+        completed = False
+
+        def finish_after_read(execute, sql, params, many, context):
+            nonlocal completed
+            result = execute(sql, params, many, context)
+            if not completed and 'FROM "system_dailysummary"' in sql:
+                completed = True
+                call_command('rebuildsummaries', **arguments)
+            return result
+
+        with connection.execute_wrapper(finish_after_read):
+            before = read_periods('solar', end, ('day',), usecache=False, metrics=BALANCE_METRICS)['day']
+        self.assertTrue(completed)
+        self.assertEqual(before['totals'][GENERATION], 1)
+        self.assertFalse(before['complete'])
+        after = read_periods('solar', end, ('day',), usecache=False, metrics=BALANCE_METRICS)['day']
+        self.assertEqual(after['totals'][GENERATION], 2)
+        self.assertTrue(after['complete'])

@@ -10,7 +10,7 @@ import logging
 from django.conf import settings
 from django.core.cache import cache
 from django.db import connection
-from django.db.models import Count, F, Max, Min
+from django.db.models import Count, DateField, F, JSONField, Max, Min, Value
 from django.utils.timezone import get_default_timezone
 
 from system.energy import BALANCE_METRICS, MAX_GAP_SECONDS, power_intervals
@@ -216,15 +216,35 @@ def unbuilt_readings(raw, ranges, max_gap):
     return False
 
 
+def reporting_snapshot(scope, first, last):
+    """Read derived rows and rebuild checkpoints in one PostgreSQL snapshot."""
+    summaries = DailySummary.objects.filter(**scope, day__gte=first, day__lt=last).annotate(
+        pending_end=Value(None, output_field=DateField()),
+    ).values_list('day', 'minimum', 'maximum', 'intervals', 'pending_end')
+    pending = SummaryRebuild.objects.filter(
+        **scope, next_day__lte=F('end_day'), next_day__lt=last, end_day__gte=first,
+    ).annotate(
+        minimum=Value(None, output_field=JSONField()), maximum=Value(None, output_field=JSONField()),
+        intervals=Value(None, output_field=JSONField()), pending_end=F('end_day'),
+    ).values_list('next_day', 'minimum', 'maximum', 'intervals', 'pending_end')
+    rows, rebuilds = {}, []
+    for day, minimum, maximum, intervals, pending_end in summaries.union(pending, all=True):
+        if pending_end is None:
+            rows[day] = (minimum, maximum, intervals)
+        else:
+            rebuilds.append((day, pending_end))
+    return rows, rebuilds
+
+
 def aggregate_period(rows, start, end, zone, metrics, max_gap):
     minimum, maximum = {}, {}
     watt_hours = dict.fromkeys(metrics, 0)
     measured = dict.fromkeys(metrics, 0)
     unmatched_seconds = 0
-    for row in rows:
-        merge_extrema(minimum, row.minimum, min)
-        merge_extrema(maximum, row.maximum, max)
-        for gap, bucket in row.intervals.items():
+    for day_minimum, day_maximum, intervals in rows:
+        merge_extrema(minimum, day_minimum, min)
+        merge_extrema(maximum, day_maximum, max)
+        for gap, bucket in intervals.items():
             if int(gap) > max_gap:
                 continue
             unmatched_seconds += bucket['unmatched_seconds']
@@ -264,10 +284,7 @@ def read_periods(domain, day, periods, *, usecache=True, metrics=()):
     bounds = {period: (start, period_end(start, period)) for period, start in starts.items()}
     first = min(start for start, _ in bounds.values())
     last = max(end for _, end in bounds.values())
-    summaries = {s.day: s for s in DailySummary.objects.filter(**scope, day__gte=first, day__lt=last)}
-    pending = list(SummaryRebuild.objects.filter(
-        **scope, next_day__lte=F('end_day'), next_day__lt=last, end_day__gte=first,
-    ).values_list('next_day', 'end_day'))
+    summaries, pending = reporting_snapshot(scope, first, last)
     raw = observations(domain, alias)
     result = {}
     completed_bounds = []
