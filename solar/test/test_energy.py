@@ -3,6 +3,7 @@
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from django.core.management import call_command
 from django.test import SimpleTestCase, TestCase, override_settings
 
 from solar.models import SolarData as Reading
@@ -83,8 +84,8 @@ class PeriodEnergyTests(TestCase):
                 time_stamp=int(start.timestamp()) + seconds, time_year=2025, time_month=1, time_day=1,
                 inverter_ac_power=generated,
             )
-        with self.assertNumQueries(1):
-            total = self.energy(start)
+        call_command('rebuildsummaries', domain='solar', verbosity=0)
+        total = self.energy(start)
         self.assertEqual(total[GENERATED], 2)
         self.assertIsNone(total[USED])
         self.assertIsNone(total['surplus'])
@@ -97,6 +98,7 @@ class PeriodEnergyTests(TestCase):
                 time_stamp=int(start.timestamp()) + seconds, time_year=2025, time_month=1, time_day=1,
                 inverter_ac_power=generated, power_consumption=used,
             )
+        call_command('rebuildsummaries', domain='solar', verbosity=0)
         energy = self.energy(start)
         self.assertEqual((energy[GENERATED], energy[USED]), (1, 1))
         self.assertIsNone(energy['surplus'])

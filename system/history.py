@@ -61,8 +61,12 @@ def period_bounds(start, period, zone):
 
 def calendar_ranges(start, period, zone):
     """Exact local-calendar membership, possibly split by a midnight rollback."""
+    return calendar_date_ranges(start, period_end(start, period), zone)
+
+
+def calendar_date_ranges(start, end, zone):
     lower, start_rollback = midnight_boundary(start, zone)
-    upper, end_rollback = midnight_boundary(period_end(start, period), zone)
+    upper, end_rollback = midnight_boundary(end, zone)
     ranges = []
     if start_rollback:
         ranges.append((lower, start_rollback[0]))

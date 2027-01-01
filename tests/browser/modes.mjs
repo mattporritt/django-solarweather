@@ -207,6 +207,12 @@ try {
     });
 
     await manage('loaddata', 'weatherdata');
+    await visit('archive before summary rebuild', async (page, openPage, text) => {
+        await openPage('/history/');
+        await text('#summary-status', /^Reporting summaries incomplete \(day\)$/);
+        assert.ok(await page.locator('#summary-status').isVisible());
+    });
+    await manage('rebuildsummaries', '--domain', 'weather');
     await visit('weather only', async (page, openPage, text, requests) => {
         await openPage('/');
         await text('#observation-status', /Last reading:/);
@@ -214,6 +220,7 @@ try {
         await openPage('/history/');
         await page.locator('#history-cards').waitFor({state: 'visible'});
         assert.equal(await page.locator('#history-date').inputValue(), '2021-06-17');
+        assert.ok(await page.locator('#summary-status').isHidden());
         await assertTimeChart(page, 'indoor-temp-chart');
         assert.deepEqual(requests, [['weather', '0'], ['weather', '1']]);
     });
@@ -457,20 +464,20 @@ from solar.solardata import SolarData
 
 today = localtime()
 period_date = {'year': today.year, 'month': today.month, 'day': today.day}
-periods = ('day', 'week', 'month', 'year')
+reports = (lambda: SolarData.dashboard_summaries(period_date),
+           lambda: SolarData.get_period_energy('year', period_date))
 
 cache.clear()
-for period in periods:
-    message = f'Solar cache miss for {period}'
-    with patch.object(SolarData, 'integrate', side_effect=AssertionError(message)):
-        with TestCase().assertRaisesRegex(AssertionError, message):
-            SolarData.get_period_energy(period, period_date)
+for report in reports:
+    with patch('system.summaries.aggregate_period', side_effect=AssertionError('Solar summary cache miss')):
+        with TestCase().assertRaisesRegex(AssertionError, 'Solar summary cache miss'):
+            report()
 
 with patch('system.management.commands.rebuildcache.localtime', return_value=today):
     call_command('rebuildcache')
-for period in periods:
-    with patch.object(SolarData, 'integrate', side_effect=AssertionError(f'Solar cache miss for {period}')):
-        SolarData.get_period_energy(period, period_date)
+for report in reports:
+    with patch('system.summaries.aggregate_period', side_effect=AssertionError('Solar summary cache miss')):
+        report()
 `], {env: {...env, ...solar}});
     assert.deepEqual(await snapshot(), warm);
 

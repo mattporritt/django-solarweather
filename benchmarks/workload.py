@@ -1,17 +1,18 @@
 """Repeatable 2025 Melbourne weather and solar workloads for an empty database."""
 
+import math
 import os
 import subprocess
 import tempfile
 import time
 from contextlib import contextmanager
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import django
 from django.conf import settings
-from django.core.management import call_command
+from django.core.management import call_command, get_commands
 from django.db import connection, connections
 
 OUTPUT = Path(__file__).resolve().parents[1] / "_smoke_test" / "benchmark"
@@ -26,7 +27,7 @@ def midnight(days):
 
 
 @contextmanager
-def database(poll_seconds=20):
+def database(poll_seconds=20, cache_enabled=True):
     """Only ever run against a new, private, socket-only PostgreSQL cluster."""
     if settings.configured:
         raise RuntimeError("Run in its own Python process, outside manage.py.")
@@ -52,6 +53,7 @@ def database(poll_seconds=20):
             check=True,
         )
         try:
+            backend = 'filebased.FileBasedCache' if cache_enabled else 'dummy.DummyCache'
             settings.configure(
                 SECRET_KEY="benchmark-only",
                 ALLOWED_HOSTS=["testserver"],
@@ -68,7 +70,7 @@ def database(poll_seconds=20):
                                 "psqlextra", "system", "solar", "weather"],
                 DATABASES={"default": {"ENGINE": "psqlextra.backend", "NAME": "postgres",
                                         "HOST": str(data), "PORT": 5432, "USER": "bench"}},
-                CACHES={"default": {"BACKEND": "django.core.cache.backends.filebased.FileBasedCache",
+                CACHES={"default": {"BACKEND": f"django.core.cache.backends.{backend}",
                                     "LOCATION": str(root / "cache")}},
             )
             os.environ["TZ"] = SITE.key
@@ -146,6 +148,32 @@ def insert(source, start, stop):
         return cursor.rowcount
 
 
+def ingest_wave(domain, start, stop, step):
+    """Use the shared ingestion service for the writes timed during requests."""
+    from system.observations import DOMAINS, Sample, ingest
+
+    rows = samples(start, stop, step)
+    for timestamp in rows:
+        instant = datetime.fromtimestamp(timestamp, timezone.utc)
+        local = instant.astimezone(SITE)
+        seconds = local.hour * 3600 + local.minute * 60 + local.second
+        light = max(0, -math.cos(seconds * math.pi / 43200))
+        if domain == 'solar':
+            power = 3500 * light
+            values = {'inverter_ac_power': power, 'grid_power_usage_real': 500 + timestamp % 503 - power}
+        else:
+            values = {
+                'outdoor_temp': 10 + 15 * light, 'indoor_temp': 20 + 4 * light,
+                'solar_radiation': 800 * light, 'uv_index': round(8 * light),
+            }
+        schema = DOMAINS[domain][1]
+        units = {name: schema[name].unit for name in values}
+        _, created = ingest(domain, SOURCE_IDS[domain], units, Sample(instant, values), instant)
+        if not created:
+            raise RuntimeError('Synthetic write unexpectedly replayed an observation')
+    return len(rows)
+
+
 def seed(sources, start, stop):
     """Limit each initial load transaction to one week."""
     for t in range(start, stop, 7 * 86400):
@@ -154,6 +182,10 @@ def seed(sources, start, stop):
     with connection.cursor() as cursor:
         cursor.execute("ANALYZE solar_solardata")
         cursor.execute("ANALYZE weather_weatherdata")
+    if 'rebuildsummaries' in get_commands():
+        first = datetime.fromtimestamp(start, SITE).date()
+        last = datetime.fromtimestamp(stop - 1, SITE).date()
+        call_command('rebuildsummaries', start=first, end=last, verbosity=0)
 
 
 def prepare(cadences, last_day):

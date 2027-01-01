@@ -68,3 +68,61 @@ class CollectionState(models.Model):
         constraints = [
             models.UniqueConstraint(fields=('domain', 'source_id'), name='collection_state_source_unique'),
         ]
+
+
+class DailySummary(models.Model):
+    """Rebuildable measurements for one source, timezone and civil day."""
+
+    id = models.BigAutoField(primary_key=True)
+
+    domain = models.CharField(max_length=12)
+    source_id = models.CharField(max_length=64)
+    zone = models.CharField(max_length=64)
+    day = models.DateField()
+    samples = models.PositiveIntegerField(default=0)
+    minimum = models.JSONField(default=dict)
+    maximum = models.JSONField(default=dict)
+    intervals = models.JSONField(default=dict)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=('domain', 'source_id', 'zone', 'day'), name='daily_summary_source_day_unique',
+            ),
+        ]
+
+
+class SummaryRevision(models.Model):
+    """Version of the committed daily summaries and rebuild progress for a source."""
+
+    id = models.BigAutoField(primary_key=True)
+
+    domain = models.CharField(max_length=12)
+    source_id = models.CharField(max_length=64)
+    revision = models.UUIDField()
+    zones = models.JSONField(default=list)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=('domain', 'source_id'), name='summary_revision_source_unique'),
+        ]
+
+
+class SummaryRebuild(models.Model):
+    """Checkpoint for a rebuild with an inclusive end date."""
+
+    id = models.BigAutoField(primary_key=True)
+
+    domain = models.CharField(max_length=12)
+    source_id = models.CharField(max_length=64)
+    zone = models.CharField(max_length=64)
+    start_day = models.DateField()
+    end_day = models.DateField()
+    next_day = models.DateField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=('domain', 'source_id', 'zone', 'start_day', 'end_day'), name='summary_rebuild_range_unique',
+            ),
+        ]

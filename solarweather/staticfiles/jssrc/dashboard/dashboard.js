@@ -24,7 +24,7 @@
 
 'use strict';
 
-import {reading, revealCards, updateCharts, updateObservationStatus} from './measurements.js';
+import {reading, revealCards, updateCharts, updateObservationStatus, updateSummaryStatus} from './measurements.js';
 
 import {setup} from './controls.js';
 import {setupHistory} from './history.js';
@@ -114,6 +114,7 @@ const windDegrees = [
  * @param {Boolean} history Whether the data is for a selected date.
  */
 const updateDashboard = (data, history = false) => {
+    updateSummaryStatus(data.summary_complete);
     updateObservationStatus('observation-status', data.observation);
 
     // Individual elements that we will set.

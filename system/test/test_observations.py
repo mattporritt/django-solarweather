@@ -20,6 +20,7 @@ from solar.solardata import SolarData as SolarReporting
 from solar.test.test_data import test_grid_data, test_inverter_data
 from system.models import CollectionState, SolarPeriodRevision
 from system.observations import Sample, collect, ingest, source_id
+from system.summaries import aggregate_period
 from weather.models import WeatherData
 from weather.weatherdata import WeatherData as WeatherReporting
 
@@ -223,7 +224,8 @@ class ObservationTransactionTests(TransactionTestCase):
                 solar = self.client.get('/dataajax/', request).json()
             weather = self.client.get(WEATHER_URL, {'dateutc': '2024-02-16 00:00:00', 'tempf': '68'})
             self.assertEqual(weather.status_code, 200)
-            weather = self.client.get('/dataajax/', {**request, 'dashboard': 'weather'}).json()
+            with self.assertLogs('django', level='WARNING'):
+                weather = self.client.get('/dataajax/', {**request, 'dashboard': 'weather'}).json()
         self.assertEqual(weather['outdoor_temp']['latest'], 20)
         self.assertEqual(solar['inverter_ac_power']['day'], 200)
         self.assertEqual(self.client.get('/dataajax/', request).json(), solar)
@@ -372,14 +374,12 @@ class ObservationTransactionTests(TransactionTestCase):
         self.store_solar(first, 100)
         self.store_solar(first + timedelta(hours=1), 100)
         time_obj = SolarReporting.get_date_obj(first.timestamp())
-        integrate = SolarReporting.integrate
-
         def commit_after_query(*args):
-            total = integrate(*args)
+            result = aggregate_period(*args)
             self.store_solar(first + timedelta(hours=2), 100)
-            return total
+            return result
 
-        with patch.object(SolarReporting, 'integrate', side_effect=commit_after_query):
+        with patch('system.summaries.aggregate_period', side_effect=commit_after_query):
             self.assertEqual(SolarReporting.get_accumulated('inverter_ac_power', 'day', time_obj), 100)
         self.assertEqual(SolarReporting.get_accumulated('inverter_ac_power', 'day', time_obj), 200)
 
