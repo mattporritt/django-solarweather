@@ -2,6 +2,16 @@
 export const reading = (value, places = 1, divisor = 1) =>
     Number.isFinite(value) ? (value / divisor).toFixed(places) : '—';
 
+export const updateSummaryStatus = (complete = {}) => {
+    const status = document.getElementById('summary-status');
+    if (!status) {
+        return;
+    }
+    const pending = Object.keys(complete).filter(period => !complete[period]);
+    status.textContent = pending.length ? `Reporting summaries incomplete (${pending.join(', ')})` : '';
+    status.hidden = !pending.length;
+};
+
 export const updateEnergyCoverage = (coverage) => {
     const status = document.getElementById('energy-coverage');
     if (!status || !coverage) {

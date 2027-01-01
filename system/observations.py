@@ -96,14 +96,14 @@ class Sample:
     metadata: Mapping[str, str | int] | None = None
 
 
-def _validate_alias(alias):
+def validate_source_id(alias):
     if not isinstance(alias, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,63}', alias):
         raise InvalidObservation('Invalid source alias.')
     return alias
 
 
 def source_id(domain):
-    return _validate_alias(getattr(settings, f'{domain.upper()}_SOURCE_ID'))
+    return validate_source_id(getattr(settings, f'{domain.upper()}_SOURCE_ID'))
 
 
 def readings(domain):
@@ -207,7 +207,7 @@ def _revise_solar_periods(alias, utc_day):
 def ingest(domain, alias, channels, sample, received_at):
     """First valid sample wins at the device's whole-second resolution."""
     model, schema = DOMAINS[domain]
-    _validate_alias(alias)
+    validate_source_id(alias)
     if not isinstance(received_at, datetime) or not is_aware(received_at):
         raise InvalidObservation('Receipt time must include a UTC offset.')
     observed_at = sample.observed_at
@@ -238,7 +238,10 @@ def ingest(domain, alias, channels, sample, received_at):
 
     values.update(received_at=received_at, quality=quality, time_year=local_time.year,
                   time_month=local_time.month, time_day=local_time.day)
+    from system.summaries import source_lock, update_for_observation
+
     with transaction.atomic():
+        source_lock(domain, alias)
         matching = model.objects.filter(source_id=alias, time_stamp=int(observed_at.timestamp()))
         # Historical collisions may contain different readings. Keep the raw
         # rows, and acknowledge replays without appending a new row.
@@ -248,6 +251,8 @@ def ingest(domain, alias, channels, sample, received_at):
         row, created = matching.exclude(quality='legacy').get_or_create(
             source_id=alias, time_stamp=int(observed_at.timestamp()), defaults=values
         )
-        if created and domain == 'solar':
-            _revise_solar_periods(alias, observed_at.date())
+        if created:
+            update_for_observation(domain, alias, row)
+            if domain == 'solar':
+                _revise_solar_periods(alias, observed_at.date())
     return row, created

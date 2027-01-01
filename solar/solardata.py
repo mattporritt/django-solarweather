@@ -25,21 +25,13 @@
 from datetime import date, datetime, timedelta
 from itertools import groupby, pairwise
 from operator import itemgetter
-from django.conf import settings
 from django.utils.timezone import get_default_timezone
-from django.db import transaction
-from django.db.models import Max
 from system.freshness import observation_status
 from system.charts import chart_series
-from system.history import calendar_ranges, date_range, period_readings, readings_in_ranges
-from system.models import SolarPeriodRevision
+from system.energy import BALANCE_METRICS, power_intervals
+from system.history import date_range
 from system.observations import adapter_path, readings, solar_period_start, source_id
-from django.core.cache import cache
-
-import logging
-
-# Get an instance of a logger
-logger = logging.getLogger('django')
+from system.summaries import read_periods
 
 class SolarData:
     """
@@ -54,10 +46,7 @@ class SolarData:
     ]
 
     # Metrics to get accumulated data for.
-    accumulated_metrics = [
-        'inverter_ac_power',
-        'power_consumption',
-    ]
+    accumulated_metrics = BALANCE_METRICS
 
     # Metrics to get trend data for.
     solar_trends = [
@@ -112,32 +101,16 @@ class SolarData:
         matching = True
         # First sample wins, as at ingestion. Legacy ties are ordered by id.
         unique = (next(group) for _, group in groupby(rows, itemgetter(0)))
-        columns = list(enumerate(metrics, start=1))
         for previous, current in pairwise(unique):
-            start, end = previous[0], current[0]
-            elapsed = end - start
-            if max_gap is not None and elapsed > max_gap:
+            if max_gap is not None and current[0] - previous[0] > max_gap:
                 continue
-
-            bounds = ((start, end),) if ranges is None else ranges
-            for lower, upper in bounds:
-                if end <= lower or start >= upper:
-                    continue
-                # A clipped linear ramp has the mean power at its new midpoint.
-                seconds, midpoint = elapsed, 0.5
-                if start < lower or end > upper:
-                    left, right = max(start, lower), min(end, upper)
-                    seconds = right - left
-                    midpoint = ((left - start) + (right - start)) / (2 * elapsed)
+            for seconds, means in power_intervals(previous, current, ranges):
                 measured = 0
-                for index, metric in columns:
-                    first, last = previous[index], current[index]
-                    if first is None or last is None:
-                        continue
-                    mean = first + (last - first) * midpoint
-                    watt_seconds[metric] += mean * seconds
-                    covered[metric] += seconds
-                    measured += 1
+                for metric, mean in zip(metrics, means):
+                    if mean is not None:
+                        watt_seconds[metric] += mean * seconds
+                        covered[metric] += seconds
+                        measured += 1
                 if 0 < measured < len(metrics):
                     matching = False
 
@@ -152,59 +125,29 @@ class SolarData:
 
     @staticmethod
     def get_period_energy(period: str, time_obj: dict, usecache: bool = True, metrics=None) -> dict:
-        """Read the period's observations once for both energy totals and daily balance."""
-        year, month, day = (time_obj[part] for part in ('year', 'month', 'day'))
-        start = solar_period_start(date(year, month, day), period)
-        metrics = metrics or SolarData.accumulated_metrics
-        tz = get_default_timezone()
-        # Allow two missed polls, but never interpolate across more than an hour.
-        max_gap = min(3 * settings.SOLAR_POLL_SECONDS, 3600)
-
-        key = None
-        if usecache and not transaction.get_connection().in_atomic_block:
-            # Read the committed revision before reading its inputs. A reader
-            # racing a commit can only cache results under its old revision.
-            alias = source_id('solar')
-            revision = SolarPeriodRevision.objects.filter(
-                source_id=alias, period=period, start=start,
-            ).values_list('revision', flat=True).first()
-            key = ':'.join(map(str, ('solar-energy-v6', alias, tz, period, start, revision, max_gap, *metrics)))
-            try:
-                if (cached := cache.get(key)) is not None:
-                    return cached
-            except Exception:
-                logger.warning('Unable to read solar energy cache.', exc_info=True)
-
-        rows = readings('solar').values_list('time_stamp', *metrics).order_by('time_stamp', 'id')
-        ranges = calendar_ranges(start, period, tz)
-        # Include neighbours for interpolation only. Clip each interval to
-        # local calendar membership, including dates split by a rollback.
-        windows = [(lower - max_gap, upper + max_gap) for lower, upper in ranges]
-        samples = readings_in_ranges(rows, windows).iterator(chunk_size=10000)
-        totals, covered, matching = SolarData.integrate(samples, metrics, ranges, max_gap)
-        totals['coverage'] = {'period_seconds': sum(end - begin for begin, end in ranges), **covered}
-        if period == 'day' and metrics == SolarData.accumulated_metrics:
-            generated, used = metrics
-            # Equal durations alone do not imply the same measured intervals.
-            totals['surplus'] = totals[generated] - totals[used] if matching and covered[generated] else None
-        if key is not None:
-            try:
-                cache.set(key, totals, {'day': 600, 'week': 1800}.get(period, 3600))
-            except Exception:
-                logger.warning('Unable to write solar energy cache.', exc_info=True)
-        return totals
+        """Return energy, coverage and summary completeness for a local period."""
+        day = date(time_obj['year'], time_obj['month'], time_obj['day'])
+        report = read_periods('solar', day, (period,), usecache=usecache,
+                              metrics=tuple(metrics or SolarData.accumulated_metrics))[period]
+        return {**report['totals'], 'complete': report['complete']}
 
     @staticmethod
-    def dashboard_energy(date_object):
+    def dashboard_energy(summaries):
         """Expose the same totals and measured seconds on live and dated dashboards."""
-        energy = {period: SolarData.get_period_energy(period, date_object) for period in ('day', 'week', 'month')}
+        energy = {period: summary['totals'] for period, summary in summaries.items()}
         data = {
             'energy_balance': {'day': energy['day']['surplus']},
             'energy_coverage': {period: totals['coverage'] for period, totals in energy.items()},
+            'summary_complete': {period: summary['complete'] for period, summary in summaries.items()},
         }
         for metric in SolarData.accumulated_metrics:
             data[metric] = {period: totals[metric] for period, totals in energy.items()}
         return data
+
+    @staticmethod
+    def dashboard_summaries(parts):
+        day = date(parts['year'], parts['month'], parts['day'])
+        return read_periods('solar', day, ('day', 'week', 'month'), metrics=SolarData.accumulated_metrics)
 
     @staticmethod
     def get_trend(metric: str, period: str, time_obj: dict) -> list:
@@ -240,7 +183,8 @@ class SolarData:
         date_object = SolarData.get_date_obj(timestamp)
 
         latest = readings('solar').order_by('-time_stamp', '-id').values('time_stamp', *SolarData.solar_metrics).first() or {}
-        result_data = SolarData.dashboard_energy(date_object)
+        summaries = SolarData.dashboard_summaries(date_object)
+        result_data = SolarData.dashboard_energy(summaries)
 
         result_data['observation'] = observation_status(latest.get('time_stamp'), source_id('solar'))
 
@@ -270,9 +214,11 @@ class SolarData:
 
     @staticmethod
     def get_max(metric: str, period: str, time_obj: dict):
-        if period not in ('year', 'month', 'day'):
+        if period not in ('year', 'month', 'week', 'day'):
             return {}
-        return period_readings(readings('solar'), period, time_obj).aggregate(Max(metric))
+        day = date(time_obj['year'], time_obj.get('month', 1), time_obj.get('day', 1))
+        peak = read_periods('solar', day, (period,))[period]['maximum'].get(metric)
+        return {f'{metric}__max': peak}
 
     @staticmethod
     def get_history(timestamp: int) -> dict:
@@ -286,13 +232,13 @@ class SolarData:
         # Split out timestamp to date components.
         date_object = SolarData.get_date_obj(timestamp)
 
-        result_data = SolarData.dashboard_energy(date_object)
+        summaries = SolarData.dashboard_summaries(date_object)
+        result_data = SolarData.dashboard_energy(summaries)
 
-        day = period_readings(readings('solar'), 'day', date_object)
-        peaks = day.aggregate(*(Max(metric) for metric in SolarData.solar_metrics))
+        peaks = summaries['day']['maximum']
 
         for metric in SolarData.solar_metrics:
-            result_data.setdefault(metric, {})['daily_max'] = peaks[f'{metric}__max']
+            result_data.setdefault(metric, {})['daily_max'] = peaks.get(metric)
 
             if metric in SolarData.solar_trends:
                 result_data[metric]['daily_trend'] = SolarData.get_trend(metric, 'day', date_object)

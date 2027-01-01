@@ -23,9 +23,9 @@ The runner creates a private Unix-socket PostgreSQL cluster, checks the data dir
 
 - One synthetic source per domain, monthly partitions and fixed Melbourne calendar dates in 2025. The benchmark settings select the same synthetic source IDs used for inserts. Bulk seed in weekly transactions. Progress to each requested checkpoint in the same database. An overnight DST change affects the elapsed seconds, not the local calendar day.
 - For each client count and endpoint, run a cold set followed by a warm set. Clear the application cache before each cold wave. The last cold wave primes the warm set. Keep PostgreSQL and OS buffers intact. Each wave releases all clients and a database writer together. Parallel requests can share cache entries.
-- A wave advances simulated time by the longer sampling interval. At defaults the writer inserts three solar samples and one weather sample in two SQL statements. The last wave ends at the next local midnight. Verify cumulative row counts after each checkpoint. Lag is time from release to each insert completing. The synthetic writer bypasses device I/O, ingestion validation and period cache invalidation. The run measures concurrent storage and dashboard reads, with latest values read from the database.
+- A wave advances simulated time by the longer sampling interval. At defaults the writer submits three solar samples and one weather sample through the shared ingestion service. The last wave ends at the next local midnight. Verify cumulative row counts after each checkpoint. The report records SQL statements and processing time per domain and lag from the start of the wave. The earlier measurements here used bulk SQL for the timed writes and bypassed ingestion validation and cache invalidation.
 - Use real Django test-client requests to `/dataajax/` in one Python process with fixed observation timestamps. This excludes the network, browser, production middleware and Gunicorn worker scheduling. Responses must be successful and contain the expected domain metric. Failed requests appear separately from successful timings.
-- Measure elapsed time, SQL cursor execution, Python energy integration including lazy row conversion (minus nested SQL execution), JSON response construction, query count and response bytes. Per-metric nearest-rank percentiles are independent. Replay the slowest captured SELECT per endpoint and client count after timing using `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)`. Inspect the plan tree for actual rows, shared hits, reads and temporary blocks.
+- Measure elapsed time, SQL cursor execution, Python energy integration including lazy row conversion, summary aggregation, JSON response construction, query counts, rows and response bytes. Per-metric nearest-rank percentiles are independent. Replay the slowest captured SELECT per endpoint and client count after timing using `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)`. Inspect the plan tree for actual rows, shared hits, reads and temporary blocks.
 - Resource figures cover the request waves. CPU and block I/O are Python process deltas. Peak RSS is the process lifetime high-water mark. PostgreSQL block and temporary-file counters can lag and include preceding seed work. WAL bytes estimate write volume. OS caching means these counters cannot establish physical disk utilisation. Monitor the host separately during the shared-host trial.
 
 ## Initial observations, 28 December 2026
@@ -99,3 +99,29 @@ The 30 December 2026 replay compared base `8b04020` with chart query `84dcdd1` o
 | Solar history | 8,640 → 256 | 5,026 → 7,290 | 20.6 → 24.9 | 501.4 → 564.3 |
 
 Day-31 process peak RSS went from 290.4 to 288.6 MiB. Fewer chart rows reached Python, while keeping the extrema increased the point count and JSON size. Database bucketing added latency in the sampled day-31 requests. All eight warm day-31/day-one ratios for the chart branch were within 1.5×, with a maximum of 1.48×. The replay measures synthetic ingestion on a development machine. Shared-host latency and headroom remain part of [#22](https://github.com/mattporritt/django-solarweather/issues/22).
+
+## Daily reporting summaries
+
+[Issue #15](https://github.com/mattporritt/django-solarweather/issues/15) compares the same raw dataset and production ingestion service on base `1331bea` and the daily summary branch. Run both commands on each revision. Copy this revision's `benchmarks/dashboard.py` and `benchmarks/workload.py` to the disposable baseline checkout to collect the same metrics. The seed is bulk SQL. In the summary revision, the runner rebuilds the seeded days before timing dashboard requests.
+
+```sh
+python -m benchmarks.dashboard --days 1 31 --clients 1 4 --repeats 5 --check-responses
+python -m benchmarks.dashboard --days 1 31 --clients 1 4 --repeats 5 --check-responses --disable-cache
+```
+
+The 1 January 2027 run used Python 3.14.0, Django 5.2.20, PostgreSQL 17 in Docker Desktop on an Apple M4 Pro, and concurrent development workloads. The database adapter was pointed at a dedicated loopback PostgreSQL container because the host had exhausted its shared-memory slots. All four runs returned 400 successful responses each. Every day-31 database held 133,920 solar and 44,640 weather observations. The table gives day-31 p95 milliseconds for four clients in the warm wave. The disabled-cache run repeats the same workload with Django's dummy cache. Each wave includes ingestion, which invalidates cached reports after commits.
+
+| Endpoint | Cache enabled, base → summary | Cache disabled, base → summary | p95 queries, base → summary |
+| --- | ---: | ---: | ---: |
+| Weather live | 174.35 → 69.09 | 59.06 → 56.28 | 6 → 7 |
+| Weather history | 43.63 → 21.72 | 22.35 → 29.16 | 4 → 6 |
+| Solar live | 811.92 → 59.57 | 700.34 → 53.81 | 10 → 8 |
+| Solar history | 746.41 → 48.93 | 617.99 → 57.38 | 9 → 6 |
+
+With the application cache enabled and cleared for each cold wave, solar live p95 went from 867.85 to 55.43 ms and solar history from 712.44 to 70.09 ms. New day-31 dashboard requests stayed at or below 10 queries. Several warm month-end/day-one ratios remained above 1.5×. Weather history latency varied with cache and competing work.
+
+Solar live integrated up to 164,071 raw rows across its three periods in the baseline warm wave. The summary version returned zero raw energy rows and at most 31 daily rows. The largest single baseline solar plan returned 133,920 raw rows. The equivalent month values come from daily rows after the change. Weather live read at most 31 summary rows in the day-31 workload and weather history read one. The weather history baseline's raw extrema aggregate touched 108 cached blocks in its captured plan. The new daily summary lookup touched two. Day chart queries still work from raw observations, with their existing point budget.
+
+At month-end the writer made 5 → 10 SQL statements per weather observation and 18 → 39 statements per group of three solar observations. With cache disabled, p50 write time changed from 12.55 to 7.98 ms for weather and from 32.01 to 58.97 ms for the solar group. These timings include contention with the concurrent dashboard clients. The writer captures both time spent on each domain and lag since the wave began. WAL deltas were sensitive to checkpoints and were too variable to isolate the added write volume on this host. Recheck overhead and latency with the shared-host workload during [#22](https://github.com/mattporritt/django-solarweather/issues/22).
+
+The [summary tests](../system/test/test_summaries.py) use an independent per-second UTC reference for energy and local membership. They cover daily, weekly, monthly and yearly reports, both Melbourne DST transitions, a midnight rollback in Goose Bay, missing days, legacy ties, a late observation crossing midnight, replay, and a rebuild interrupted after a committed batch.

@@ -24,6 +24,7 @@
 
 from django.test import TestCase, Client
 from django.core.cache import cache
+from django.core.management import call_command
 import json
 
 import logging
@@ -36,6 +37,10 @@ logger = logging.getLogger('django')
 class SystemFunctionalTestCase(TestCase):
     # Load the fixtures used in this test.
     fixtures = ['weatherdata.json']
+
+    @classmethod
+    def setUpTestData(cls):
+        call_command('rebuildsummaries', domain='weather', verbosity=0)
 
     def setUp(self):
         self.client = Client()
@@ -72,6 +77,10 @@ class EmptyHistoryTest(TestCase):
 
 class HistoryTest(TestCase):
     fixtures = ['weatherdata.json', 'solardata.json']
+
+    @classmethod
+    def setUpTestData(cls):
+        call_command('rebuildsummaries', domain='weather', verbosity=0)
 
     def test_date_ranges_are_independent(self):
         for path, last in [

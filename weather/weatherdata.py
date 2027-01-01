@@ -22,12 +22,12 @@
 # @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
 # ==============================================================================
 
-from django.db.models import Max, Min
 from system.freshness import observation_status
 from system.charts import chart_series
 from system.history import date_range, period_readings
 from system.observations import WEATHER_CHANNELS, readings, source_id
-from datetime import datetime
+from system.summaries import read_periods
+from datetime import date, datetime
 from django.utils.timezone import get_default_timezone
 import math
 
@@ -53,17 +53,19 @@ class WeatherData:
 
     @staticmethod
     def get_max(metric: str, period: str, time_obj: dict):
-        return WeatherData._period_extremum(Max, metric, period, time_obj)
+        return WeatherData._period_extremum('max', metric, period, time_obj)
 
     @staticmethod
     def get_min(metric: str, period: str, time_obj: dict):
-        return WeatherData._period_extremum(Min, metric, period, time_obj)
+        return WeatherData._period_extremum('min', metric, period, time_obj)
 
     @staticmethod
     def _period_extremum(aggregate, metric, period, time_obj):
-        if period not in ('year', 'month', 'day'):
+        if period not in ('year', 'month', 'week', 'day'):
             return {}
-        return period_readings(readings('weather'), period, time_obj).aggregate(aggregate(metric))
+        day = date(time_obj['year'], time_obj.get('month', 1), time_obj.get('day', 1))
+        value = read_periods('weather', day, (period,))[period][f'{aggregate}imum'].get(metric)
+        return {f'{metric}__{aggregate}': value}
 
     @staticmethod
     def get_latest(metric: str) -> dict:
@@ -150,25 +152,19 @@ class WeatherData:
 
         observations = readings('weather')
         latest = observations.order_by('-time_stamp', '-id').values('time_stamp', *WeatherData.weather_metrics).first() or {}
-        aggregates = [
-            aggregate(metric)
-            for metric in WeatherData.weather_metrics
-            for aggregate in (Min, Max)
-        ]
-        extrema = {
-            label: period_readings(observations, period, time_obj).aggregate(*aggregates)
-            for label, period in (('daily', 'day'), ('monthly', 'month'), ('yearly', 'year'))
-        }
-        result_data = {}
+        extrema = read_periods('weather', date_object.date(), ('day', 'month', 'year'))
+        labels = {'day': 'daily', 'month': 'monthly', 'year': 'yearly'}
+        result_data = {'summary_complete': {period: report['complete'] for period, report in extrema.items()}}
 
         result_data['observation'] = observation_status(latest.get('time_stamp'), source_id('weather'))
 
         for metric in WeatherData.weather_metrics:
             result_data[metric] = {}
             result_data[metric]['latest'] = latest.get(metric)
-            for label, values in extrema.items():
-                result_data[metric][f'{label}_min'] = values[f'{metric}__min']
-                result_data[metric][f'{label}_max'] = values[f'{metric}__max']
+            for period, values in extrema.items():
+                label = labels[period]
+                result_data[metric][f'{label}_min'] = values['minimum'].get(metric)
+                result_data[metric][f'{label}_max'] = values['maximum'].get(metric)
 
             if metric in WeatherData.weather_trends:
                 result_data[metric]['daily_trend'] = WeatherData.get_trend(metric, 'day', time_obj)
@@ -196,19 +192,19 @@ class WeatherData:
         observations = readings('weather')
         day_readings = period_readings(observations, 'day', parts)
         last = day_readings.order_by('-time_stamp', '-id').values(*WeatherData.weather_metrics).first()
+        extrema = read_periods('weather', local_day.date(), ('day',))['day']
+        status = {'summary_complete': {'day': extrema['complete']}}
         if last is None:
-            return {}
-        extrema = day_readings.aggregate(
-            *(aggregate(metric) for metric in last for aggregate in (Min, Max))
-        )
+            return {} if extrema['complete'] else status
         result = {
             metric: {
                 'latest': value,
-                'daily_min': extrema[f'{metric}__min'],
-                'daily_max': extrema[f'{metric}__max'],
+                'daily_min': extrema['minimum'].get(metric),
+                'daily_max': extrema['maximum'].get(metric),
             }
             for metric, value in last.items()
         }
+        result.update(status)
         for metric in WeatherData.weather_trends:
             result[metric]['daily_trend'] = chart_series(observations, metric, 'day', parts)
         return result

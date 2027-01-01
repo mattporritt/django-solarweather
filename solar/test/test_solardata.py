@@ -31,6 +31,7 @@ from system.observations import collect
 from django.conf import settings
 import json
 from django.core.cache import cache
+from django.core.management import call_command
 from datetime import datetime
 
 import logging
@@ -43,6 +44,10 @@ logger = logging.getLogger('django')
 class SolarDataUnitTestCase(TestCase):
     # Load the fixtures used in this test.
     fixtures = ['solardata.json']
+
+    @classmethod
+    def setUpTestData(cls):
+        call_command('rebuildsummaries', domain='solar', verbosity=0)
 
     @requests_mock.Mocker()
     def test_get_grid_data(self, m):

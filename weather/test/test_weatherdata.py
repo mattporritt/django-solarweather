@@ -26,6 +26,7 @@ from django.test import TestCase
 from weather.weatherdata import WeatherData
 import weather.test.test_data as test_data
 from django.core.cache import cache
+from django.core.management import call_command
 from datetime import datetime
 from system.observations import collect
 
@@ -39,6 +40,10 @@ logger = logging.getLogger('django')
 class WeatherDataUnitTestCase(TestCase):
     # Load the fixtures used in this test.
     fixtures = ['weatherdata.json']
+
+    @classmethod
+    def setUpTestData(cls):
+        call_command('rebuildsummaries', domain='weather', verbosity=0)
 
     def test_store(self):
         """

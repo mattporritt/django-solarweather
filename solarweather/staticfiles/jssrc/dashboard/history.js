@@ -1,3 +1,5 @@
+import {updateSummaryStatus} from './measurements.js';
+
 // Date input values are calendar dates in the station's timezone.
 export const setupHistory = (dashboard, render) => {
     const picker = document.getElementById('history-date');
@@ -8,6 +10,7 @@ export const setupHistory = (dashboard, render) => {
     const refresh = async () => {
         pending?.abort();
         cards.hidden = true;
+        updateSummaryStatus();
         if (!picker.value || !picker.validity.valid) {
             status.textContent = 'Select a date in the available range.';
             return;
@@ -25,6 +28,7 @@ export const setupHistory = (dashboard, render) => {
             if (signal.aborted) {
                 return;
             }
+            updateSummaryStatus(data.summary_complete);
             const trend = dashboard === 'weather' ? data.indoor_temp : data.inverter_ac_power;
             if (!trend?.daily_trend.length) {
                 status.textContent = 'No readings for this date.';

@@ -92,12 +92,31 @@ To inspect history on an **empty, disposable** development database, load the tw
 export SOLAR_API=inverter.invalid
 python manage.py check
 python manage.py loaddata weatherdata solardata
+python manage.py rebuildsummaries
 gunicorn --bind 127.0.0.1:8000 solarweather.wsgi:application
 ```
 
 Visit [weather history](http://127.0.0.1:8000/history/) and [solar history](http://127.0.0.1:8000/solar/history/). The [health endpoint](http://127.0.0.1:8000/healthz/) checks database connectivity without contacting devices. Django logs to standard output.
 
 For template or Python changes use `python manage.py runserver --nostatic` to reload code while WhiteNoise serves collected files. After editing `solarweather/staticfiles/jssrc/` or `solarweather/staticfiles/scss/`, rerun the first three build commands and restart the server. Dart Sass and esbuild generate `frontend-dist/`. WhiteNoise processes those bundles and selected images, fonts and Bootstrap files into `static/`. Keep both directories out of version control. Older generated dashboard files under `assets/` are excluded from the build.
+
+## Rebuild daily reporting summaries
+
+[Issue #15](https://github.com/mattporritt/django-solarweather/issues/15) stores extrema and observation counts for each source, site timezone and local date. Solar summaries also store the Wh and measured seconds contributed by intervals of each duration. Reports merge the daily rows and apply the configured gap limit. A week starts on Sunday and ends before the following Sunday. DST changes a day's measured duration. A sample is assigned to one local date, and an interval crossing midnight is clipped and counted once on each side.
+
+Apply migration `system.0003_daily_summaries` before starting the updated web and collection processes. A fresh installation summarizes new observations as they arrive. After an upgrade with historical data, a restore, or a direct fixture import, run:
+
+```sh
+python manage.py rebuildsummaries
+python manage.py rebuildsummaries --domain solar --source legacy-fronius \
+  --start 2025-01-01 --end 2025-12-31 --batch-days 3
+```
+
+Omit the dates to use the source's observed local date range. Both explicit dates are inclusive. Processes can keep serving and collecting during a rebuild. Each batch commits its summaries and the next date together. Run the same command after an interruption to resume. Use `--max-batches` to stop after a predictable amount of work, `--batch-days 1` to shorten each source lock, or `--restart` to recompute a completed range after changing its raw data. Start a rebuild in the new `TIME_ZONE` after changing the site timezone. Changing the solar poll interval alone uses the Wh and coverage already stored by interval duration.
+
+Live and dated API responses include a `summary_complete` map for the displayed periods. A false value means the report may contain a partial total or extremum. A true value means the summary covers known raw inputs, even if there were gaps in device coverage. The dashboard displays a notice for incomplete summaries and continues to show latest values and charts. The `rebuildcache` command only clears and warms cached reads. Use `rebuildsummaries` to reconstruct the stored data.
+
+For rollback, stop the updated web and collection processes, run `python manage.py migrate system 0002`, and restart the previous application revision. This drops only the three derived tables. The raw partitioned tables and the earlier solar cache revisions remain available. Reapply the migration and rebuild when returning to the new version. See the [dashboard benchmark](benchmark.md#daily-reporting-summaries) for validation and performance results.
 
 ## Maintain observation partitions
 

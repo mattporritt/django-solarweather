@@ -201,6 +201,7 @@ class PartitionTests(TransactionTestCase):
                 self.assertEqual([point for point in report.get_trend(metric, 'day', parts)
                                   if point[1] is not None], expected)
                 self.assertEqual(report.get_trend(metric, 'month', parts), expected)
+        call_command('rebuildsummaries', domain='solar', verbosity=0)
         self.assertEqual(SolarReport.get_accumulated(
             'inverter_ac_power', 'month', {'year': 2009, 'month': 11, 'day': 1}, usecache=False,
         ), 1)

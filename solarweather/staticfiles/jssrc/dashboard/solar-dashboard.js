@@ -24,7 +24,7 @@
 
 'use strict';
 
-import {reading, revealCards, updateCharts, updateEnergyCoverage, updateObservationStatus} from './measurements.js';
+import {reading, revealCards, updateCharts, updateEnergyCoverage, updateObservationStatus, updateSummaryStatus} from './measurements.js';
 
 import {setup} from './controls.js';
 
@@ -138,6 +138,7 @@ const updateDashboard = (data) => {
     };
     const generated = data.inverter_ac_power;
     const used = data.power_consumption;
+    updateSummaryStatus(data.summary_complete);
     updateObservationStatus('observation-status', data.observation);
     updateObservationStatus('weather-observation-status', data.weather_observation);
     setReading('uv-index', data.uv_index.latest, 0, 1);

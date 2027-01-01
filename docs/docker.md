@@ -41,7 +41,10 @@ Use a fresh checkout with the default Compose file for this example. Only load f
 ```sh
 SOLAR_API=inverter.invalid WEB_PORT=18000 docker compose -p solarweather-demo up -d --build --wait
 docker compose -p solarweather-demo exec web python manage.py loaddata weatherdata solardata
+docker compose -p solarweather-demo exec web python manage.py rebuildsummaries
 ```
+
+Follow the [summary rebuild guide](development.md#rebuild-daily-reporting-summaries) when upgrading an installation with observations or importing a raw archive.
 
 Use [weather history](http://127.0.0.1:18000/history/) for 17 June 2021 and [solar history](http://127.0.0.1:18000/solar/history/) for 17 September 2021. Remove the demo containers with `docker compose -p solarweather-demo down`. The demo volumes remain for future runs.
 

@@ -12,7 +12,7 @@ import subprocess
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 from functools import wraps
 from time import perf_counter
@@ -23,7 +23,7 @@ from django.core.cache import cache
 from django.db import connection
 from django.test import Client
 
-from .workload import EPOCH, OUTPUT, SITE, database, insert, midnight, prepare, samples, seed
+from .workload import EPOCH, OUTPUT, SITE, database, ingest_wave, midnight, prepare, samples, seed
 
 ENDPOINTS = ("weather-live", "weather-history", "solar-live", "solar-history")
 CURRENT = threading.local()
@@ -38,7 +38,9 @@ RAW_CHART_SELECT = re.compile(
 def timed(function, key):
     @wraps(function)
     def measure(*args, **kwargs):
-        row = CURRENT.row
+        row = getattr(CURRENT, "row", None)
+        if row is None:
+            return function(*args, **kwargs)
         begin, sql_before = perf_counter(), row["sql_ms"]
         try:
             return function(*args, **kwargs)
@@ -54,17 +56,32 @@ def instrumentation():
     from solar.solardata import SolarData
     from system import views
 
-    integrate = timed(SolarData.integrate, "integration_ms")
-    serialise = timed(views.JsonResponse, "json_ms")
-    with patch.object(SolarData, "integrate", staticmethod(integrate)), \
-            patch.object(views, "JsonResponse", serialise):
+    def count_rows(rows, *args, **kwargs):
+        def counted():
+            for row in rows:
+                if (measurement := getattr(CURRENT, "row", None)) is not None:
+                    measurement["raw_energy_rows"] += 1
+                yield row
+        return integrate_raw(counted(), *args, **kwargs)
+
+    integrate_raw = SolarData.integrate
+    with ExitStack() as stack:
+        stack.enter_context(patch.object(SolarData, "integrate", staticmethod(timed(count_rows, "integration_ms"))))
+        stack.enter_context(patch.object(views, "JsonResponse", timed(views.JsonResponse, "json_ms")))
+        try:
+            from system import summaries
+        except ImportError:
+            pass  # The baseline application predates daily summaries.
+        else:
+            stack.enter_context(patch.object(summaries, "aggregate_period", timed(summaries.aggregate_period, "summary_ms")))
         yield
 
 
 def request(barrier, endpoint, timestamp):
     dashboard, mode = endpoint.split("-")
     params = {"dashboard": dashboard, "history": int(mode == "history"), "timestamp": timestamp}
-    row = CURRENT.row = dict(queries=0, sql_ms=0, integration_ms=0, json_ms=0, chart_rows=0)
+    row = CURRENT.row = dict(queries=0, sql_ms=0, integration_ms=0, json_ms=0, chart_rows=0,
+                             raw_energy_rows=0, summary_rows=0, summary_ms=0)
     slowest = None
 
     def profile(execute, sql, params, many, context):
@@ -76,6 +93,8 @@ def request(barrier, endpoint, timestamp):
         row["sql_ms"] += elapsed
         if '"chart_bucket"' in sql or RAW_CHART_SELECT.match(sql):
             row["chart_rows"] += context["cursor"].rowcount
+        if 'FROM "system_dailysummary"' in sql:
+            row["summary_rows"] += context["cursor"].rowcount
         if sql.startswith("SELECT") and (not slowest or elapsed > slowest[0]):
             slowest = (elapsed, sql, params)
         return result
@@ -117,7 +136,8 @@ def summarise(rows, endpoint, phase):
     good = [row for row in rows if "error" not in row]
     metrics = {}
     if good:
-        for key in ("elapsed_ms", "sql_ms", "integration_ms", "json_ms", "queries", "chart_rows", "response_bytes"):
+        for key in ("elapsed_ms", "sql_ms", "integration_ms", "json_ms", "queries", "chart_rows",
+                    "raw_energy_rows", "summary_rows", "summary_ms", "response_bytes"):
             metrics[key] = percentiles([row[key] for row in good])
     limit = 500 if phase == "warm" and endpoint.endswith("-live") else 2000
     misses = []
@@ -141,10 +161,20 @@ def measure(pool, endpoint, clients, repeats, sources, t, step):
             barrier = threading.Barrier(clients + 1, timeout=30)
             futures = [pool.submit(request, barrier, endpoint, t) for _ in range(clients)]
             barrier.wait()
-            start = perf_counter()
-            for name, source in sources.items():
-                count = insert(source, t, t + step)
-                writes.append(dict(source=name, count=count, lag_ms=(perf_counter() - start) * 1000))
+            wave_started = perf_counter()
+            for name, (_, cadence, _) in sources.items():
+                queries = 0
+
+                def count_queries(execute, sql, params, many, context):
+                    nonlocal queries
+                    queries += 1
+                    return execute(sql, params, many, context)
+
+                started = perf_counter()
+                with connection.execute_wrapper(count_queries):
+                    count = ingest_wave(name, t, t + step, cadence)
+                writes.append(dict(source=name, count=count, ms=(perf_counter() - started) * 1000,
+                                   lag_ms=(perf_counter() - wave_started) * 1000, queries=queries))
             t += step
             for future in futures:
                 row, query = future.result()
@@ -209,8 +239,8 @@ def daily_peak_plans(timestamp):
 
         with connection.execute_wrapper(capture):
             report.get_max(metric, 'day', parts)
-        query, = selects
-        plans[domain] = explain(query)
+        report_sql = next((query for query in selects if "system_dailysummary" in query[1]), selects[0])
+        plans[domain] = explain(report_sql)
     return plans
 
 
@@ -275,6 +305,7 @@ def arguments(argv):
     parser.add_argument("--solar", type=int, default=20, help="solar interval in seconds")
     parser.add_argument("--weather", type=int, default=60, help="weather interval in seconds")
     parser.add_argument("--host-notes", default="unrestricted local run")
+    parser.add_argument("--disable-cache", action="store_true", help="use Django DummyCache for every request")
     parser.add_argument("--check-responses", action="store_true", help="fail if any dashboard response lacks data")
     args = parser.parse_args(argv)
     if min(args.solar, args.weather) < 5 or args.repeats < 1:
@@ -289,7 +320,7 @@ def arguments(argv):
 
 def main():
     args = arguments(sys.argv[1:])
-    with database(args.solar), instrumentation():
+    with database(args.solar, not args.disable_cache), instrumentation():
         report = {
             "revision": subprocess.check_output(["git", "describe", "--always", "--dirty"], text=True).strip(),
             "command": shlex.join([sys.executable, "-m", "benchmarks.dashboard", *sys.argv[1:]]),

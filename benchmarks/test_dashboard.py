@@ -41,7 +41,8 @@ class BenchmarkTests(TestCase):
         self.assertEqual(percentiles(list(range(100, 0, -1))), {"p50": 50, "p95": 95})
 
     def test_failed_requests_are_excluded_and_reported(self):
-        row = dict(elapsed_ms=501, sql_ms=5, integration_ms=1, json_ms=2, queries=128, chart_rows=6, response_bytes=100)
+        row = dict(elapsed_ms=501, sql_ms=5, integration_ms=1, json_ms=2, queries=128, chart_rows=6,
+                   raw_energy_rows=50, summary_rows=0, summary_ms=0, response_bytes=100)
         result = summarise([row, {"error": "missing data"}], "weather-live", "warm")
         self.assertEqual(result["failures"], 1)
         self.assertEqual(result["metrics"]["elapsed_ms"]["p95"], 501)

@@ -43,6 +43,6 @@ class Command(BaseCommand):
         if adapter_path('solar'):
             today = localtime()
             period_date = {'year': today.year, 'month': today.month, 'day': today.day}
-            for period in ('day', 'week', 'month', 'year'):
-                SolarData.get_period_energy(period, period_date)
+            SolarData.dashboard_summaries(period_date)
+            SolarData.get_period_energy('year', period_date)
             self.stdout.write('Read current solar energy totals.')

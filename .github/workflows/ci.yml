@@ -85,6 +85,7 @@ jobs:
           curl -fsS "$base/healthz/"
           curl -fsS "$base/history/" | grep -F 'Waiting for the first reading.'
           docker compose exec -T web python manage.py loaddata weatherdata solardata
+          docker compose exec -T web python manage.py rebuildsummaries
           for path in / /solar/ /history/ /solar/history/; do
             curl -fsS "$base$path" -o /dev/null
           done
