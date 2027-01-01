@@ -49,6 +49,7 @@ class SolarData(PostgresPartitionedModel):
     inverter_ac_current = models.FloatField(null=True, blank=True)  # IAC
     inverter_ac_voltage = models.FloatField(null=True, blank=True)  # UAC
     inverter_ac_power = models.FloatField(null=True, blank=True)  # PAC
+    inverter_daily_energy_wh = models.PositiveIntegerField(null=True, blank=True)
     inverter_dc_current = models.FloatField(null=True, blank=True)  # IDC
     inverter_dc_voltage = models.FloatField(null=True, blank=True)  # UDC
     power_consumption = models.FloatField(null=True, blank=True)

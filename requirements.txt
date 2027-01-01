@@ -4,6 +4,7 @@ Django==5.2.20
 django-postgres-extra==2.0.9
 gunicorn==27.0.1
 psycopg[binary]==3.3.11
+pysolarmanv5==3.0.6
 python-dateutil==3.0.0
 pytz==2026.6
 requests==2.34.2
@@ -15,8 +16,10 @@ brotli==1.2.1
 certifi==2026.11.20
 charset-normalizer==3.5.3
 idna==3.22
+pyserial==3.5
 six==1.17.0
 sqlparse==0.6.1
 typing-extensions==4.16.0; python_version < "3.13"
 tzdata==2026.6
+uModbus==1.0.4
 urllib3==2.8.1

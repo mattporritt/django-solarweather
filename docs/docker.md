@@ -49,6 +49,15 @@ Use the [browser smoke check](development.md#browser-and-benchmark-smoke-checks)
 
 Changing which source is enabled uses the existing schema. For rollback, restore the previous application revision and source environment and recreate the affected services using the same volumes.
 
+### Poll Solis generation on a private LAN
+
+1. Confirm the inverter and logger against the [verified Solis configuration](device-discovery.md#physical-solis-trial). Set `SOLAR_ADAPTER=solar.adapters.SolisAdapter`, a distinct `SOLAR_SOURCE_ID` such as `roof-solis`, `SOLIS_LOGGER_ADDRESS` and `SOLIS_LOGGER_SERIAL` in the private `.env`. Use the existing logger endpoint on the trusted LAN. For solar-only mode, set `WEATHER_ADAPTER=`. Keep the configured weather adapter for combined mode.
+2. Start with the 60-second default by leaving `POLL_SECONDS` unset. If upgrading a Fronius environment, remove its previous cadence override or set `POLL_SECONDS=60`. Use the normal Compose startup to build the image and apply `solar.0007_inverter_daily_energy` before collecting. This additive migration leaves existing observations with a null daily counter. Check `/source-health/`, the live solar dashboard and a dated solar dashboard. Allow one active collector per source.
+3. During a full site-local day, compare timed daylight samples with the inverter display. Record the earliest and latest sample and gaps, including overnight and across midnight. Verify that a reported zero differs from an unavailable reading and check recovery after an authorized interruption. Confirm the logger can coexist with the existing monitor at the chosen cadence. Use the persisted `inverter_daily_energy_wh` for comparison with the inverter’s day report and compare integrated AC energy separately. Record its measured seconds from `energy_coverage.day.inverter_ac_power` in the [dated solar response](#choose-an-installation-mode). Agree on tolerances with the operator before the trial and log both discrepancies, the counter's 100 Wh resolution and any unknown coverage. Keep the evidence free of network addresses and logger serials. The verified daylight read does not cover this full-day check.
+4. To roll back, stop the Solis scheduler, restore the previous application and source configuration, and resume the previous collector with the same volumes. The nullable column can remain. Reversing `solar.0007_inverter_daily_energy` removes the stored daily counters while retaining the other solar observations.
+
+The [adapter guide](device-adapters.md#solis-generation-via-solarman-v5) describes the two recorded measurements and how outages and timestamps are represented.
+
 ### Receive WS2910 uploads on a private LAN
 
 1. In the console's custom server settings, use the Ecowitt protocol with path `/ecowitt` and a 60-second interval. The [physical probe trial](device-discovery.md#physical-trial-results) verified form-encoded HTTP POSTs at that path and cadence. Before changing the console, save the previous destination and enabled state privately. Confirm the installed firmware's options and obtain the console's `PASSKEY` from a private local upload if needed. Keep the passkey, station identifiers and raw form data out of terminal output, proxy logs and published evidence.
@@ -82,7 +91,7 @@ Web and database services each default to one CPU and 512 MiB, with two web work
 
 | Setting | Default and purpose |
 | --- | --- |
-| `POLL_SECONDS`, `POLL_TIMEOUT_SECONDS` | 20-second solar poll cadence and 20-second whole-job timeout |
+| `POLL_SECONDS`, `POLL_TIMEOUT_SECONDS` | 60-second Solis cadence or 20 seconds for other solar adapters, and a 20-second whole-job timeout |
 | `WEATHER_POLL_SECONDS`, `WEATHER_POLL_TIMEOUT_SECONDS` | 60-second cadence and 20-second timeout for a weather pull adapter. The bundled weather adapters use push delivery. |
 | `WEATHER_PUSH_SECONDS`, `WEATHER_PUSH_JITTER_SECONDS` | 60-second expected push cadence and 15-second late arrival tolerance. Match the cadence to the console configuration. |
 | `PARTITION_TIMEOUT_SECONDS` | 60-second limit for partition provisioning and its audit together |

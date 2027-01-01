@@ -10,7 +10,9 @@ SolarWeather has two independent adapter slots, one for weather and one for sola
 | `SOLAR_ADAPTER` | Fronius when `SOLAR_API` is set. Empty otherwise. |
 | `SOLAR_SOURCE_ID` | `legacy-fronius` |
 | `SOLAR_API` | Empty. For Fronius, set a hostname, IPv4 address or bracketed IPv6 address with an optional port. |
-| `POLL_SECONDS` | Positive integer seconds between scheduled solar polls (default 20). Set the same value for web and collection processes so reports use the collection cadence. |
+| `SOLIS_LOGGER_ADDRESS` | Empty. For Solis, set the logger hostname, IPv4 address or bracketed IPv6 address with an optional port. The default port is TCP 8899. |
+| `SOLIS_LOGGER_SERIAL` | Empty. For Solis, set the private decimal serial of the logger. |
+| `POLL_SECONDS` | Positive integer seconds between scheduled solar polls. Defaults to 60 for Solis and 20 for other solar adapters. Set the same value for web and collection processes so reports use the collection cadence. |
 | `POLL_TIMEOUT_SECONDS` | 20 seconds for the complete solar collection job |
 
 An empty adapter path disables collection and the dashboard for that slot. See the [installation modes](docker.md#choose-an-installation-mode). The source alias selects the readings used in the live dashboard, history and date selector. Keep the legacy aliases for existing devices, or set a new alias when equipment or site changes. To view the old source again, run with its alias. Each alias must be 1–64 letters, digits, dots, underscores or hyphens, starting with a letter or digit. Use an installation label and keep device identifiers and credentials out of it.
@@ -26,6 +28,21 @@ The legacy `GET /weatherstation/updateweatherstation.php` returns `200 success` 
 The live weather report queries the selected source for daily, monthly and yearly extrema, one aggregate query per period. Solar weekly totals run from Sunday midnight to the following Sunday midnight in `TIME_ZONE`. A committed observation invalidates the totals for its source and affected periods. The live and dated solar surplus card shows an em dash when generation and consumption cover different intervals or share no measured interval. Each energy total still shows the available measurements for its channel.
 
 Run `python manage.py queryinverter` once to poll the active solar adapter. Fronius uses the timestamps in the device response headers and combines the meter and inverter snapshots when their timestamps are within 10 seconds. The newer timestamp identifies the combined sample. If they are further apart, the newer usable snapshot supplies the observation. Each endpoint gets at most two attempts with 1-second connect and 2-second read timeouts. A missing or nonresponding endpoint can still leave a usable sample from the other endpoint. Missing overnight inverter fields remain unknown. An invalid response fails the command before storage, as does a poll with no usable measurements.
+
+## Solis generation via Solarman V5
+
+The [physical trial](device-discovery.md#physical-solis-trial) verified daytime AC generation and daily energy on a Solis-1P3K-4G with an EN2-8M logger. Opt in with `SOLAR_ADAPTER=solar.adapters.SolisAdapter` and set `SOLAR_SOURCE_ID` to a distinct local alias, such as `roof-solis`. Keep the logger address and serial in private configuration. The serial identifies the logger in the Solarman frame. This local transport uses no separate username or password. Use the [Compose setup and trial procedure](docker.md#poll-solis-generation-on-a-private-lan) for operator checks.
+
+Each poll opens one connection and issues Modbus function `0x04` at unit ID 1 for the 11 input registers starting at zero-based address 3004. The adapter closes the connection after the read. It uses a four-second socket timeout without automatic reconnect or in-poll retries. The [shared scheduler](docker.md#hand-over-scheduled-collection) bounds the whole job and uses jittered backoff after failure.
+
+| Register | Application measurement |
+| --- | --- |
+| 3004–3005 | Signed 32-bit AC power in W, high word first. Negative power leaves generation unknown and allows the daily energy reading to be stored as a partial observation. |
+| 3014 | Unsigned 16-bit daily generation in tenths of a kWh. Multiply by 100 to store whole Wh in `inverter_daily_energy_wh`. |
+
+A complete block with zero AC watts records zero generation. A timeout or disconnected logger records a collection failure and leaves the last observation available with its original timestamp. A malformed or truncated response fails before storage. The block contains no device timestamp, so the collector uses its UTC read time rounded down to the second. Same-second replays follow the usual first-write-wins rule. A responding logger that repeats the same register values can look fresh because the source provides no independent timestamp.
+
+The adapter declares only generation channels. Grid import/export, household use, battery flows, DC power and lifetime energy remain unavailable. The daily counter is stored for reconciliation. The dashboard reports integrated AC power and measured coverage from the [energy calculation](#solar-energy-and-coverage). It continues to omit the grid and household usage views for this source.
 
 ## WS2910 storage mapping
 

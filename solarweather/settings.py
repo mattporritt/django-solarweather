@@ -15,6 +15,8 @@ ALLOWED_HOSTS = [
 TIME_ZONE = os.getenv('TIME_ZONE', 'Australia/Melbourne')
 USE_TZ = True
 SOLAR_API = os.getenv('SOLAR_API', '')
+SOLIS_LOGGER_ADDRESS = os.getenv('SOLIS_LOGGER_ADDRESS', '')
+SOLIS_LOGGER_SERIAL = os.getenv('SOLIS_LOGGER_SERIAL', '')
 WEATHER_ADAPTER = os.getenv('WEATHER_ADAPTER', 'weather.adapters.LegacyWeatherAdapter')
 WEATHER_SOURCE_ID = os.getenv('WEATHER_SOURCE_ID', 'legacy-weather')
 ECOWITT_PASSKEY = os.getenv('ECOWITT_PASSKEY', '')
@@ -32,7 +34,7 @@ def collection_seconds(name, default, *, minimum=1):
     return value
 
 
-SOLAR_POLL_SECONDS = collection_seconds('POLL_SECONDS', 20)
+SOLAR_POLL_SECONDS = collection_seconds('POLL_SECONDS', 20) if os.getenv('POLL_SECONDS') else None
 SOLAR_POLL_TIMEOUT_SECONDS = collection_seconds('POLL_TIMEOUT_SECONDS', 20)
 WEATHER_POLL_SECONDS = collection_seconds('WEATHER_POLL_SECONDS', 60)
 WEATHER_POLL_TIMEOUT_SECONDS = collection_seconds('WEATHER_POLL_TIMEOUT_SECONDS', 20)
@@ -144,6 +146,9 @@ if (BASE_DIR / 'solarweather/settings_local.py').is_file():
 
 if SOLAR_ADAPTER is None:
     SOLAR_ADAPTER = 'solar.adapters.FroniusAdapter' if SOLAR_API else ''
+
+if SOLAR_POLL_SECONDS is None:
+    SOLAR_POLL_SECONDS = 60 if SOLAR_ADAPTER == 'solar.adapters.SolisAdapter' else 20
 
 if not SECRET_KEY:
     raise ImproperlyConfigured('Set DJANGO_SECRET_KEY before running SolarWeather.')
