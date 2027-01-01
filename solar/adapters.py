@@ -11,6 +11,7 @@ from django.conf import settings
 from django.utils.timezone import now
 from pysolarmanv5 import NoSocketAvailableError, PySolarmanV5, V5FrameError
 import requests
+from umodbus.client.serial.redundancy_check import CRCError
 from umodbus.exceptions import ModbusError
 
 from system.observations import AdapterUnavailable, InvalidObservation, Sample, SOLAR_CHANNELS, validate_measurements
@@ -153,6 +154,20 @@ class FroniusAdapter:
         return Sample(observed_at, values)
 
 
+class _SolisClient(PySolarmanV5):
+    def _send_receive_modbus_frame(self, request):
+        # Validate the input-register reply header before uModbus decodes it.
+        response = super()._send_receive_modbus_frame(request)
+        unit, function = request[:2]
+        if len(response) == 5 and response[:2] == bytes((unit, function | 0x80)):
+            return response  # uModbus checks the CRC and raises the Modbus exception.
+
+        quantity = int.from_bytes(request[4:6], 'big')
+        if response[:3] != bytes((unit, function, 2 * quantity)):
+            raise V5FrameError('Modbus reply does not match the input-register request.')
+        return response
+
+
 class SolisAdapter:
     """Read the verified Solis-1P3K-4G generation block via its EN2-8M logger."""
 
@@ -175,7 +190,7 @@ class SolisAdapter:
 
     def read(self):
         try:
-            client = PySolarmanV5(
+            client = _SolisClient(
                 self.host, self.serial, port=self.port, mb_slave_id=1, socket_timeout=4,
                 auto_reconnect=False, logger=SOLARMAN_LOGGER,
             )
@@ -187,7 +202,7 @@ class SolisAdapter:
                 client.disconnect()
         except (Empty, NoSocketAvailableError, OSError, ModbusError):
             raise AdapterUnavailable('Solis logger returned no generation reading.') from None
-        except (V5FrameError, StructError, ValueError, IndexError, KeyError):
+        except (V5FrameError, CRCError, StructError, ValueError, IndexError, KeyError):
             raise InvalidObservation('Malformed Solis generation response.') from None
 
         if not isinstance(registers, list) or len(registers) != 11 or any(

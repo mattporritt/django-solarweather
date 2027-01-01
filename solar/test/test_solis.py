@@ -3,12 +3,14 @@ from io import StringIO
 import json
 from pathlib import Path
 from queue import Empty
+from struct import pack
 from unittest.mock import patch
 
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import SimpleTestCase, TestCase, override_settings
-from pysolarmanv5 import NoSocketAvailableError, V5FrameError
+from pysolarmanv5 import NoSocketAvailableError, PySolarmanV5, V5FrameError
+from umodbus.client.serial.redundancy_check import get_crc
 
 from solar.adapters import SOLARMAN_LOGGER, SolisAdapter
 from solar.models import SolarData
@@ -30,7 +32,7 @@ SOLIS_SETTINGS = {
 
 @override_settings(**SOLIS_SETTINGS)
 class SolisAdapterTests(SimpleTestCase):
-    @patch('solar.adapters.PySolarmanV5', autospec=True)
+    @patch('solar.adapters._SolisClient', autospec=True)
     def test_validate_configuration_without_connecting(self, connect):
         call_command('check', stdout=StringIO())
         for settings, message in (
@@ -48,7 +50,7 @@ class SolisAdapterTests(SimpleTestCase):
         connect.assert_not_called()
 
     @override_settings(SOLIS_LOGGER_ADDRESS='[::1]:18899')
-    @patch('solar.adapters.PySolarmanV5', autospec=True)
+    @patch('solar.adapters._SolisClient', autospec=True)
     def test_read_uses_only_the_verified_input_register_block(self, connect):
         client = connect.return_value
         client.read_input_registers.return_value = REGISTER_FIXTURES['daytime']
@@ -63,7 +65,7 @@ class SolisAdapterTests(SimpleTestCase):
         self.assertEqual(sample.observed_at, DAYTIME)
         self.assertEqual(sample.measurements, {'inverter_ac_power': 1343, 'inverter_daily_energy_wh': 3800})
 
-    @patch('solar.adapters.PySolarmanV5', autospec=True)
+    @patch('solar.adapters._SolisClient', autospec=True)
     def test_read_errors_disconnect_without_retrying(self, connect):
         client = connect.return_value
         for error, expected in (
@@ -79,13 +81,13 @@ class SolisAdapterTests(SimpleTestCase):
             client.read_input_registers.assert_called_once()
             client.disconnect.assert_called_once()
 
-    @patch('solar.adapters.PySolarmanV5', side_effect=NoSocketAvailableError)
+    @patch('solar.adapters._SolisClient', side_effect=NoSocketAvailableError)
     def test_connection_failure(self, connect):
         with self.assertRaisesMessage(AdapterUnavailable, 'no generation reading'):
             SolisAdapter().read()
         connect.assert_called_once()
 
-    @patch('solar.adapters.PySolarmanV5', autospec=True)
+    @patch('solar.adapters._SolisClient', autospec=True)
     def test_rejects_invalid_register_words(self, connect):
         client = connect.return_value
         for word in (-1, 65536, True):
@@ -97,6 +99,43 @@ class SolisAdapterTests(SimpleTestCase):
 
 @override_settings(**SOLIS_SETTINGS, TIME_ZONE='Australia/Melbourne')
 class SolisCollectionTests(TestCase):
+    def test_validates_the_rtu_reply_before_storing(self):
+        data = pack('>11H', *REGISTER_FIXTURES['daytime'])
+
+        def frame(payload):
+            return payload + get_crc(payload)
+
+        valid_response = frame(bytes((1, 4, 22)) + data)
+        malformed = (
+            ('unit', frame(bytes((2, 4, 22)) + data)),
+            ('function', frame(bytes((1, 3, 22)) + data)),
+            ('byte count', frame(bytes((1, 4, 0)) + data)),
+            ('CRC', valid_response[:-1] + bytes((valid_response[-1] ^ 1,))),
+        )
+        with patch.object(PySolarmanV5, '_socket_setup'), patch.object(PySolarmanV5, 'disconnect'), \
+                patch.object(PySolarmanV5, '_send_receive_modbus_frame') as receive:
+            for mismatch, response in malformed:
+                with self.subTest(mismatch=mismatch):
+                    receive.return_value = response
+                    with self.assertRaisesMessage(CommandError, 'Malformed Solis generation response'):
+                        call_command('queryinverter', stdout=StringIO())
+                    self.assertFalse(SolarData.objects.exists())
+                    status = self.client.get('/source-health/').json()['sources']['solar']
+                    self.assertEqual(status['error'], 'invalid_reading')
+
+            # A correctly framed Modbus exception still reports an unavailable reading.
+            receive.return_value = frame(bytes((1, 0x84, 0x0b)))
+            with self.assertRaisesMessage(CommandError, 'no generation reading'):
+                call_command('queryinverter', stdout=StringIO())
+            self.assertFalse(SolarData.objects.exists())
+
+            receive.return_value = valid_response
+            call_command('queryinverter', stdout=StringIO())
+
+        observation = SolarData.objects.get()
+        self.assertEqual(observation.inverter_ac_power, 1343)
+        self.assertEqual(observation.inverter_daily_energy_wh, 3800)
+
     def assert_collection_and_dashboard_behavior(self, combined):
         def poll(time, fixture):
             read_registers.side_effect = None
@@ -118,7 +157,7 @@ class SolisCollectionTests(TestCase):
                 'dateutc': NIGHT.strftime('%Y-%m-%d %H:%M:%S'), 'tempf': '50', 'solarradiation': '0',
             }).status_code, 200)
 
-        with patch('solar.adapters.PySolarmanV5', autospec=True) as connect:
+        with patch('solar.adapters._SolisClient', autospec=True) as connect:
             read_registers = connect.return_value.read_input_registers
             self.assertIn('Successfully processed data', poll(DAYTIME, 'daytime'))
             self.assertIn('Observation already stored', poll(DAYTIME, 'duplicate'))
