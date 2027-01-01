@@ -481,6 +481,34 @@ for report in reports:
 `], {env: {...env, ...solar}});
     assert.deepEqual(await snapshot(), warm);
 
+    const weeklySolar = {...solar, WEATHER_ADAPTER: '', SOLAR_SOURCE_ID: 'browser-weekly'};
+    await run(python, ['manage.py', 'shell', '-c', `
+from datetime import timedelta
+
+from django.utils.timezone import localtime
+
+from system.observations import Sample, ingest, source_id
+
+today = localtime()
+sunday = (today - timedelta(days=(today.weekday() + 1) % 7)).replace(
+    hour=0, minute=0, second=0, microsecond=0,
+)
+measurements = {'inverter_ac_power': 1200, 'grid_power_usage_real': 400}
+channels = dict.fromkeys(measurements, 'W')
+# Include next week so a run across Sunday midnight gives the same result.
+for offset in (0, 7):
+    for hour in (0, 1):
+        observed = sunday + timedelta(days=offset, hours=hour)
+        ingest('solar', source_id('solar'), channels, Sample(observed, measurements), today)
+`], {env: {...env, ...weeklySolar}});
+    await startWeb('weekly-solar', weeklySolar);
+    await visit('live solar weekly generation and use', async (page, openPage, text) => {
+        await openPage('/solar/');
+        // One hour at 1,200 W generated and 1,600 W used, displayed in kWh.
+        await text('#generated-week', /^1\.2$/);
+        await text('#used-week', /^1\.6$/);
+    });
+
     await startWeb('weather-restarted');
     await manage('rebuildcache');
     assert.deepEqual(await readdir(env.CACHE_DIR), []);
