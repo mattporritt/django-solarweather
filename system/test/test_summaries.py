@@ -156,7 +156,13 @@ class DailySummaryTests(TestCase):
             self.assertEqual(datetime.fromtimestamp(reading.time_stamp, zone).date(), day - timedelta(days=1))
         before = read_periods('solar', day, ('day',), metrics=BALANCE_METRICS)['day']
         self.assertFalse(before['complete'])
-        call_command('rebuildsummaries', domain='solar', start=day, end=day, verbosity=0)
+        # A later poll-gap change can use the interval even if it was too
+        # long for the settings in effect during the rebuild.
+        with override_settings(SOLAR_POLL_SECONDS=20):
+            call_command('rebuildsummaries', domain='solar', verbosity=0)
+        job = SummaryRebuild.objects.get(domain='solar')
+        self.assertEqual((job.start_day, job.end_day), (date(2009, 10, 31), day))
+        self.assertEqual(DailySummary.objects.get(domain='solar', day=day).samples, 0)
         after = read_periods('solar', day, ('day',), metrics=BALANCE_METRICS)['day']
         self.assertTrue(after['complete'])
         self.assertEqual(after['totals'][GENERATION], 2)

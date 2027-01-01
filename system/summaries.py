@@ -57,11 +57,13 @@ def archive_days(domain, alias, zone):
     if first is None:
         return None
     first_day, last_day = (datetime.fromtimestamp(stamp, zone).date() for stamp in (first, last))
-    # A rollback past midnight can revisit a date after that date first ended.
+    # A midnight rollback can interleave adjacent dates. Include a date
+    # touched only by solar intervals at any supported polling gap.
+    max_gap = MAX_GAP_SECONDS if domain == 'solar' else 0
     for day in (first_day - ONE_DAY, last_day + ONE_DAY):
-        ranges = [(max(lower, first), min(upper, last + 1)) for lower, upper in calendar_ranges(day, 'day', zone)
+        ranges = [(lower, upper) for lower, upper in calendar_ranges(day, 'day', zone)
                   if first < upper and lower <= last]
-        if ranges and readings_in_ranges(raw, ranges).exists():
+        if has_raw_inputs(raw, ranges, max_gap):
             first_day, last_day = min(first_day, day), max(last_day, day)
     return min(first_day, last_day), max(first_day, last_day)
 
@@ -198,7 +200,8 @@ def missing_ranges(start, end, summaries, zone):
             yield from calendar_date_ranges(dates[0], dates[-1] + ONE_DAY, zone)
 
 
-def unbuilt_readings(raw, ranges, max_gap):
+def has_raw_inputs(raw, ranges, max_gap):
+    """Find observations or bracketing intervals in a local calendar range."""
     if not ranges:
         return False
     if readings_in_ranges(raw, ranges).exists():
@@ -299,7 +302,7 @@ def read_periods(domain, day, periods, *, usecache=True, metrics=()):
             report['complete'] = True
         else:
             ranges = list(missing_ranges(start, end, summaries, zone))
-            report['complete'] = not unbuilt_readings(raw, ranges, max_gap if domain == 'solar' else 0)
+            report['complete'] = not has_raw_inputs(raw, ranges, max_gap if domain == 'solar' else 0)
             if report['complete']:
                 completed_bounds.append((start, end))
 

@@ -9,8 +9,8 @@ from django.core.cache import cache
 from django.core.management import call_command
 from django.test import TransactionTestCase, override_settings
 
-from solar.solardata import SolarData
 from system.observations import Sample, ingest, source_id
+from system.summaries import aggregate_period
 
 
 SITE = ZoneInfo('Australia/Melbourne')
@@ -52,10 +52,12 @@ class WeeklySolarDashboardTests(TransactionTestCase):
         self.store('2025-02-18T12:00:00+11:00', 1800, 3600)
         self.store('2025-02-18T12:00:20+11:00', 1800, 3600)
         # Twenty seconds at 1,800 W generated and 5,400 W used.
-        self.assert_week(self.live(day), 10, 30, 20)
-        with patch.object(SolarData, 'integrate', wraps=SolarData.integrate) as integrate:
+        with patch('system.summaries.aggregate_period', wraps=aggregate_period) as aggregate:
             self.assert_week(self.live(day), 10, 30, 20)
-            integrate.assert_not_called()
+            aggregate.assert_called()
+            aggregate.reset_mock()
+            self.assert_week(self.live(day), 10, 30, 20)
+            aggregate.assert_not_called()
 
         # A late reading doubles the measured duration and changes both cached totals.
         self.store('2025-02-18T11:59:40+11:00', 1800, 3600)
@@ -66,9 +68,9 @@ class WeeklySolarDashboardTests(TransactionTestCase):
         local_noon = datetime(2025, 2, 19, 12, tzinfo=SITE)
         with patch('system.management.commands.rebuildcache.localtime', return_value=local_noon):
             call_command('rebuildcache', stdout=StringIO())
-        with patch.object(SolarData, 'integrate', wraps=SolarData.integrate) as integrate:
+        with patch('system.summaries.aggregate_period', wraps=aggregate_period) as aggregate:
             self.assert_week(self.live(day), 20, 60, 40)
-            integrate.assert_not_called()
+            aggregate.assert_not_called()
 
     def test_live_and_dated_weeks_agree_across_year_end(self):
         for stamp, generated, grid in (
